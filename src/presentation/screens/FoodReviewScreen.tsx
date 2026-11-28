@@ -32,7 +32,11 @@ const MEAL_TYPES: { type: MealType; label: string }[] = [
 ];
 
 export function FoodReviewScreen() {
-  const params = useLocalSearchParams<{ foodId?: string; photoUri?: string }>();
+  const params = useLocalSearchParams<{
+    foodId?: string;
+    foodJson?: string;
+    photoUri?: string;
+  }>();
   const { user } = useAuthStore();
   const { selectedDate } = useUIStore();
   const { addMeal } = useDiary(selectedDate);
@@ -51,6 +55,17 @@ export function FoodReviewScreen() {
           return;
         }
       }
+      if (params.foodJson) {
+        try {
+          const parsed = JSON.parse(params.foodJson) as FoodItem;
+          if (parsed && parsed.name) {
+            setFood(parsed);
+            return;
+          }
+        } catch (e) {
+          console.warn('Invalid foodJson param:', e);
+        }
+      }
       // Fallback: try fetching first food
       const defaultResult = await getFoodByIdUseCase.execute('pho-bo');
       if (defaultResult.success && defaultResult.data) {
@@ -58,7 +73,7 @@ export function FoodReviewScreen() {
       }
     }
     fetchFood();
-  }, [params.foodId]);
+  }, [params.foodId, params.foodJson]);
 
   if (!food) {
     return (

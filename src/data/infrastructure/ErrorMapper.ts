@@ -73,10 +73,16 @@ export class ErrorMapper {
       ) {
         return new AuthFailure(this.formatAuthErrorMessage(error.message));
       }
-      if (msg.includes('sqlite') || msg.includes('database') || msg.includes('db')) {
+      if (
+        msg.includes('sqlite') ||
+        msg.includes('database') ||
+        msg.includes('db') ||
+        msg.includes('createsyncaccesshandle') ||
+        msg.includes('access handle')
+      ) {
         return new CacheFailure('Lỗi lưu trữ dữ liệu cục bộ.');
       }
-      return new ServerFailure(this.formatAuthErrorMessage(error.message));
+      return new ServerFailure(error.message || fallbackMessage);
     }
 
     return new UnknownFailure(typeof error === 'string' ? error : fallbackMessage);

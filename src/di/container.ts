@@ -11,6 +11,7 @@ import { ProfileRemoteDataSource } from '../data/datasources/remote/ProfileRemot
 
 // AI DataSources
 import { TFLiteClassifier } from '../data/datasources/ai/TFLiteClassifier';
+import { GeminiVisionDataSource } from '../data/datasources/ai/GeminiVisionDataSource';
 
 // Infrastructure
 import { NetworkInfo } from '../data/infrastructure/NetworkInfo';
@@ -23,6 +24,7 @@ import { AuthRepositoryImpl } from '../data/repositories/AuthRepositoryImpl';
 import { ProfileRepositoryImpl } from '../data/repositories/ProfileRepositoryImpl';
 import { SyncRepositoryImpl } from '../data/repositories/SyncRepositoryImpl';
 import { FoodRecognitionRepositoryImpl } from '../data/repositories/FoodRecognitionRepositoryImpl';
+import { IngredientAnalysisRepositoryImpl } from '../data/repositories/IngredientAnalysisRepositoryImpl';
 
 // Use Cases
 import { GetAllFoodsUseCase } from '../domain/usecases/food/GetAllFoodsUseCase';
@@ -34,6 +36,8 @@ import { DeleteMealLogUseCase } from '../domain/usecases/meal/DeleteMealLogUseCa
 import { GetDailySummaryUseCase } from '../domain/usecases/summary/GetDailySummaryUseCase';
 import { GetWeeklyReportUseCase } from '../domain/usecases/report/GetWeeklyReportUseCase';
 import { RecognizeDishUseCase } from '../domain/usecases/recognition/RecognizeDishUseCase';
+import { AnalyzeIngredientsUseCase } from '../domain/usecases/recognition/AnalyzeIngredientsUseCase';
+import { SuggestRecipesFromIngredientsUseCase } from '../domain/usecases/recognition/SuggestRecipesFromIngredientsUseCase';
 import { GetDailyGoalsUseCase } from '../domain/usecases/goals/GetDailyGoalsUseCase';
 import { UpdateDailyGoalsUseCase } from '../domain/usecases/goals/UpdateDailyGoalsUseCase';
 import { SignUpUseCase } from '../domain/usecases/auth/SignUpUseCase';
@@ -57,6 +61,7 @@ export const authRemoteDataSource = new AuthRemoteDataSource();
 export const profileRemoteDataSource = new ProfileRemoteDataSource();
 
 export const tfliteClassifier = new TFLiteClassifier();
+export const geminiVisionDataSource = new GeminiVisionDataSource();
 export const networkInfo = new NetworkInfo();
 
 // 2. Repositories
@@ -72,7 +77,11 @@ export const syncRepository = new SyncRepositoryImpl(
 );
 export const foodRecognitionRepository = new FoodRecognitionRepositoryImpl(
   tfliteClassifier,
-  foodLocalDataSource
+  foodLocalDataSource,
+  geminiVisionDataSource
+);
+export const ingredientAnalysisRepository = new IngredientAnalysisRepositoryImpl(
+  geminiVisionDataSource
 );
 
 // 3. Use Cases
@@ -87,6 +96,11 @@ export const deleteMealLogUseCase = new DeleteMealLogUseCase(mealLogRepository);
 export const getDailySummaryUseCase = new GetDailySummaryUseCase(mealLogRepository, goalRepository);
 export const getWeeklyReportUseCase = new GetWeeklyReportUseCase(mealLogRepository);
 export const recognizeDishUseCase = new RecognizeDishUseCase(foodRecognitionRepository);
+export const analyzeIngredientsUseCase = new AnalyzeIngredientsUseCase(
+  ingredientAnalysisRepository
+);
+export const suggestRecipesFromIngredientsUseCase =
+  new SuggestRecipesFromIngredientsUseCase(ingredientAnalysisRepository);
 
 export const getDailyGoalsUseCase = new GetDailyGoalsUseCase(goalRepository);
 export const updateDailyGoalsUseCase = new UpdateDailyGoalsUseCase(goalRepository);
