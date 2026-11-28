@@ -12,3 +12,5 @@ export * from './CalorieRing';
 export * from './PortionSlider';
 export * from './WaterCard';
 export * from './ScanOverlay';
+export * from './IngredientBreakdownCard';
+export * from './RecipeSuggestionList';

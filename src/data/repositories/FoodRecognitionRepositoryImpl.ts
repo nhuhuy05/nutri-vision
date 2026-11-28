@@ -2,7 +2,7 @@ import { IFoodRecognitionRepository } from '../../domain/repositories/IFoodRecog
 import { RecognitionResult } from '../../domain/entities/RecognitionResult';
 import { FoodItem } from '../../domain/entities/FoodItem';
 import { Result, ok, fail } from '../../domain/common/Result';
-import { Failure, NotFoundFailure } from '../../domain/common/Failure';
+import { AIFailure, Failure, NotFoundFailure } from '../../domain/common/Failure';
 import { RecognitionStrategy } from '../datasources/ai/RecognitionStrategy';
 import { FoodLocalDataSource } from '../datasources/local/FoodLocalDataSource';
 import { toFoodEntity } from '../mappers/foodMapper';
@@ -14,9 +14,18 @@ export class FoodRecognitionRepositoryImpl implements IFoodRecognitionRepository
     private foodLocalDataSource: FoodLocalDataSource
   ) {}
 
-  async recognizeDish(imageUri: string): Promise<Result<RecognitionResult[], Failure>> {
+  async recognizeDish(
+    imageUri: string,
+    imageBase64?: string,
+    mimeType?: string
+  ): Promise<Result<RecognitionResult[], Failure>> {
     try {
-      const predictions = await this.strategy.recognize(imageUri);
+      const payload =
+        imageBase64 && !imageUri.startsWith('data:')
+          ? `data:${mimeType || 'image/jpeg'};base64,${imageBase64}`
+          : imageUri;
+
+      const predictions = await this.strategy.recognize(payload);
       const results: RecognitionResult[] = [];
 
       for (const pred of predictions) {
@@ -65,6 +74,9 @@ export class FoodRecognitionRepositoryImpl implements IFoodRecognitionRepository
 
       return ok(results);
     } catch (e) {
+      if (e instanceof Error && e.message.includes('Gemini Vision API')) {
+        return fail(new AIFailure(e.message));
+      }
       return fail(ErrorMapper.toFailure(e));
     }
   }
