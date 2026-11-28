@@ -4,10 +4,12 @@ const { getDefaultConfig } = require('expo/metro-config');
 /** @type {import('expo/metro-config').MetroConfig} */
 const config = getDefaultConfig(__dirname);
 
-// Add wasm asset support for expo-sqlite on web
-config.resolver.assetExts.push('wasm');
+// Drizzle SQL migrations transformer
+config.resolver.sourceExts.push('sql');
+config.transformer.babelTransformerPath = require.resolve('./metro.sql-transformer.js');
 
-// Add COEP and COOP headers to support SharedArrayBuffer for expo-sqlite on web
+// Add wasm asset support & COEP/COOP headers for expo-sqlite on web
+config.resolver.assetExts.push('wasm');
 config.server.enhanceMiddleware = (middleware) => {
   return (req, res, next) => {
     res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');

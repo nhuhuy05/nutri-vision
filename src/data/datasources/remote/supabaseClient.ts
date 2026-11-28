@@ -14,8 +14,9 @@ export const isSupabaseConfigured = Boolean(
 const SUPABASE_URL =
   rawSupabaseUrl && rawSupabaseUrl.startsWith('http')
     ? rawSupabaseUrl
-    : 'https://placeholder.supabase.co';
-const SUPABASE_ANON_KEY = rawSupabaseAnonKey || 'placeholder-anon-key';
+    : 'https://jswxvjwwjafhmvpelvpm.supabase.co';
+const SUPABASE_ANON_KEY =
+  rawSupabaseAnonKey || 'sb_publishable_cFITFNoxJFeBaY5-5jrzVA_ESIZwGlt';
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {

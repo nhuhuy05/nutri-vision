@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1794305290853,
+      "tag": "0000_long_wendell_vaughn",
+      "breakpoints": true
+    }
+  ]
+}

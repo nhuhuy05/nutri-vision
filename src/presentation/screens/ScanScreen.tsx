@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -11,49 +11,61 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppTheme, AppColors } from '../theme';
 import { RecognitionResult } from '../../domain/entities/RecognitionResult';
 import { MealType } from '../../domain/entities/MealType';
-import { recognizeDishUseCase } from '../../di/container';
+import { GUEST_USER_ID } from '../../domain/constants/defaultGoals';
 import {
+  useRecognize,
   useIngredientAnalysis,
   useDailySummary,
   useDiary,
 } from '../hooks';
 import {
+  ScanOverlay,
   IngredientBreakdownCard,
   RecipeSuggestionList,
 } from '../components';
 import { useAuthStore, useUIStore } from '../store';
+import { networkInfo } from '../../di/container';
 import { notify } from '../utils/notify';
 
 type ScanMode = 'vision' | 'quick';
 
 export function ScanScreen() {
+  const insets = useSafeAreaInsets();
+  const { colors, isDark } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+
   const [scanMode, setScanMode] = useState<ScanMode>('vision');
-  const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [selectedBase64, setSelectedBase64] = useState<string | null>(null);
   const [selectedMimeType, setSelectedMimeType] = useState<string>('image/jpeg');
-
-  // Quick TFLite dish recognition state
-  const [isQuickAnalyzing, setIsQuickAnalyzing] = useState(false);
-  const [candidates, setCandidates] = useState<RecognitionResult[]>([]);
-
-  // Save to diary state for Vision mode
   const [selectedMealType, setSelectedMealType] = useState<MealType>('lunch');
   const [isSavingMeal, setIsSavingMeal] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
 
   const { user } = useAuthStore();
   const { selectedDate } = useUIStore();
   const { addMeal } = useDiary(selectedDate);
   const { data: dailySummary } = useDailySummary(
-    user?.id || 'guest_user',
+    user?.id || GUEST_USER_ID,
     selectedDate
   );
 
   const dailyCalorieRemaining = dailySummary
     ? Math.max(0, dailySummary.goal.calories - dailySummary.caloriesConsumed)
     : undefined;
+
+  const {
+    selectedImage,
+    setSelectedImage,
+    isRecognizing,
+    candidates,
+    error: quickError,
+    recognize,
+    reset: resetQuick,
+  } = useRecognize();
 
   const {
     isAnalyzing: isVisionAnalyzing,
@@ -63,6 +75,7 @@ export function ScanScreen() {
     selectedIngredients,
     recipes,
     totals,
+    error: visionError,
     analyzeImage,
     toggleIngredient,
     adjustIngredientGrams,
@@ -70,108 +83,122 @@ export function ScanScreen() {
     reset: resetVision,
   } = useIngredientAnalysis();
 
-  const handleSwitchMode = (mode: ScanMode) => {
-    setScanMode(mode);
-    if (selectedImage) {
-      if (mode === 'vision' && selectedBase64 && !analysis) {
-        runVisionAnalysis(selectedBase64, selectedMimeType);
-      } else if (mode === 'quick' && candidates.length === 0) {
-        runQuickRecognition(
-          selectedImage,
-          selectedBase64 ?? undefined,
-          selectedMimeType
+  useEffect(() => {
+    networkInfo.isConnected().then(setIsOnline).catch(() => setIsOnline(false));
+  }, []);
+
+  const runVisionAnalysis = useCallback(
+    async (base64: string, mimeType: string) => {
+      const res = await analyzeImage(base64, mimeType, dailyCalorieRemaining);
+      if (!res.data) {
+        notify.error(
+          'Lỗi phân tích AI',
+          res.error || 'Không thể phân tích nguyên liệu từ ảnh. Vui lòng thử lại.'
         );
       }
-    }
-  };
+    },
+    [analyzeImage, dailyCalorieRemaining]
+  );
 
-  const handlePickImage = async (useCamera: boolean) => {
-    try {
-      const permissionResult = useCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+  const handleResetAll = useCallback(() => {
+    resetQuick();
+    resetVision();
+    setSelectedBase64(null);
+  }, [resetQuick, resetVision]);
 
-      if (!permissionResult.granted) {
-        notify.warning(
-          'Quyền truy cập',
-          'Vui lòng cấp quyền để ứng dụng có thể chụp hoặc chọn ảnh món ăn.'
-        );
-        return;
-      }
-
-      const pickerOptions: ImagePicker.ImagePickerOptions = {
-        mediaTypes: ['images'],
-        quality: 0.7,
-        allowsEditing: true,
-        aspect: [4, 3],
-        base64: true,
-      };
-
-      const result = useCamera
-        ? await ImagePicker.launchCameraAsync(pickerOptions)
-        : await ImagePicker.launchImageLibraryAsync(pickerOptions);
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
-        const mimeType = asset.mimeType || 'image/jpeg';
-        setSelectedImage(asset.uri);
-        setSelectedBase64(asset.base64 ?? null);
-        setSelectedMimeType(mimeType);
-        setCandidates([]);
-        resetVision();
-
-        if (scanMode === 'vision') {
-          if (asset.base64) {
-            await runVisionAnalysis(asset.base64, mimeType);
-          } else {
-            notify.error(
-              'Lỗi đọc ảnh',
-              'Không lấy được dữ liệu ảnh để gửi AI phân tích. Vui lòng thử lại.'
-            );
-          }
-        } else {
-          await runQuickRecognition(asset.uri, asset.base64 ?? undefined, mimeType);
+  const handleSwitchMode = useCallback(
+    (mode: ScanMode) => {
+      setScanMode(mode);
+      if (selectedImage) {
+        if (mode === 'vision' && selectedBase64 && !analysis) {
+          runVisionAnalysis(selectedBase64, selectedMimeType);
+        } else if (mode === 'quick' && candidates.length === 0) {
+          const imagePayload = selectedBase64
+            ? `data:${selectedMimeType};base64,${selectedBase64}`
+            : selectedImage;
+          recognize(imagePayload);
         }
       }
-    } catch (error) {
-      console.error('Pick image error:', error);
-      notify.error('Lỗi', 'Không thể mở máy ảnh hoặc thư viện ảnh.');
-    }
-  };
+    },
+    [
+      selectedImage,
+      selectedBase64,
+      selectedMimeType,
+      analysis,
+      candidates.length,
+      runVisionAnalysis,
+      recognize,
+    ]
+  );
 
-  const runVisionAnalysis = async (base64: string, mimeType: string) => {
-    const res = await analyzeImage(base64, mimeType, dailyCalorieRemaining);
-    if (!res.data) {
-      notify.error(
-        'Lỗi phân tích AI',
-        res.error || 'Không thể phân tích nguyên liệu từ ảnh. Vui lòng thử lại.'
-      );
-    }
-  };
+  const handlePickImage = useCallback(
+    async (useCamera: boolean) => {
+      try {
+        const permissionResult = useCamera
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
 
-  const runQuickRecognition = async (
-    uri: string,
-    base64?: string,
-    mimeType?: string
-  ) => {
-    setIsQuickAnalyzing(true);
-    setCandidates([]);
-    try {
-      const result = await recognizeDishUseCase.execute(uri, base64, mimeType);
-      if (result.success) {
-        setCandidates(result.data);
-      } else {
-        notify.error('Lỗi nhận diện', result.error.message);
+        if (!permissionResult.granted) {
+          notify.warning(
+            'Quyền truy cập',
+            'Vui lòng cấp quyền truy cập để ứng dụng có thể chụp hoặc chọn ảnh món ăn.'
+          );
+          return;
+        }
+
+        const pickerOptions: ImagePicker.ImagePickerOptions = {
+          mediaTypes: ['images'],
+          quality: 0.8,
+          allowsEditing: true,
+          aspect: [4, 3],
+          base64: true,
+        };
+
+        const result = useCamera
+          ? await ImagePicker.launchCameraAsync(pickerOptions)
+          : await ImagePicker.launchImageLibraryAsync(pickerOptions);
+
+        if (!result.canceled && result.assets && result.assets.length > 0) {
+          const asset = result.assets[0];
+          const mimeType = asset.mimeType || 'image/jpeg';
+          resetQuick();
+          resetVision();
+          setSelectedImage(asset.uri);
+          setSelectedBase64(asset.base64 ?? null);
+          setSelectedMimeType(mimeType);
+
+          if (scanMode === 'vision') {
+            if (asset.base64) {
+              await runVisionAnalysis(asset.base64, mimeType);
+            } else {
+              notify.error(
+                'Lỗi đọc ảnh',
+                'Không lấy được dữ liệu ảnh để gửi AI phân tích. Vui lòng thử lại.'
+              );
+            }
+          } else {
+            const imagePayload = asset.base64
+              ? `data:${mimeType};base64,${asset.base64}`
+              : asset.uri;
+            await recognize(imagePayload);
+          }
+        }
+      } catch (err) {
+        console.error('Pick image error:', err);
+        notify.error('Lỗi', 'Không thể mở máy ảnh hoặc thư viện ảnh.');
       }
-    } catch (error) {
-      console.error('AI recognition error:', error);
-      notify.error('Lỗi nhận diện', 'Không thể nhận diện món ăn. Vui lòng thử lại.');
-    } finally {
-      setIsQuickAnalyzing(false);
-    }
-  };
+    },
+    [
+      scanMode,
+      resetQuick,
+      resetVision,
+      setSelectedImage,
+      runVisionAnalysis,
+      recognize,
+    ]
+  );
 
-  const handleSaveVisionMeal = async () => {
+  const handleSaveVisionMeal = useCallback(async () => {
     if (selectedIngredients.length === 0) {
       notify.warning('Chưa chọn nguyên liệu', 'Hãy chọn ít nhất 1 nguyên liệu để lưu.');
       return;
@@ -188,7 +215,7 @@ export function ScanScreen() {
 
       await addMeal({
         id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
-        userId: user?.id || 'guest_user',
+        userId: user?.id || GUEST_USER_ID,
         date: selectedDate,
         mealType: selectedMealType,
         foodId: 'ai_vision_' + Date.now(),
@@ -203,135 +230,244 @@ export function ScanScreen() {
         synced: false,
       });
 
-      notify.success(
-        'Đã lưu nhật ký! 🎉',
-        `Đã thêm "${mealName}" (${totals.totalCalories} kcal) vào nhật ký hôm nay.`,
-        () => router.replace('/(tabs)/diary')
+      notify.toast(
+        `Đã thêm "${mealName}" (${totals.totalCalories} kcal) vào nhật ký`,
+        'success'
       );
+      router.replace('/(tabs)/diary');
     } catch (err) {
       console.error('Save vision meal error:', err);
       notify.error('Lỗi', 'Không thể lưu bữa ăn vào nhật ký.');
     } finally {
       setIsSavingMeal(false);
     }
-  };
+  }, [
+    selectedIngredients,
+    analysis,
+    addMeal,
+    user,
+    selectedDate,
+    selectedMealType,
+    totals,
+    selectedImage,
+  ]);
 
-  const handleSelectDish = (candidate: RecognitionResult) => {
-    router.push({
-      pathname: '/modal/food-review',
-      params: {
-        foodId: candidate.food.id,
-        foodJson: JSON.stringify(candidate.food),
-        photoUri: selectedImage || undefined,
-      },
-    });
-  };
+  const handleSelectDish = useCallback(
+    (candidate: RecognitionResult) => {
+      router.push({
+        pathname: '/modal/food-review',
+        params: {
+          foodId: candidate.food.id,
+          photoUri: selectedImage || undefined,
+          suggestedGrams: String(candidate.food.servingWeightGrams || 100),
+          foodJson: JSON.stringify(candidate.food),
+        },
+      });
+    },
+    [selectedImage]
+  );
 
-  const isBusy = scanMode === 'vision' ? isVisionAnalyzing : isQuickAnalyzing;
+  const handleManualEntry = useCallback(() => {
+    router.push('/modal/manual-entry');
+  }, []);
+
+  const isBusy = scanMode === 'vision' ? isVisionAnalyzing : isRecognizing;
+  const activeError = scanMode === 'vision' ? visionError : quickError;
+  const bestCandidate = candidates.length > 0 ? candidates[0] : null;
+  const alternativeCandidates = candidates.length > 1 ? candidates.slice(1) : [];
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* Mode Switcher */}
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={[
+        styles.content,
+        { paddingTop: Math.max(insets.top, 16) },
+      ]}
+      showsVerticalScrollIndicator={false}
+    >
+      {/* 1. Header with Title & Engine status */}
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.headerTitle}>Quét món AI</Text>
+          <Text style={styles.headerSubtitle}>
+            Tách nguyên liệu, tính calo & gợi ý món nấu
+          </Text>
+        </View>
+
+        <View style={styles.engineBadge}>
+          <View
+            style={[
+              styles.engineDot,
+              { backgroundColor: isOnline ? colors.neonMint : colors.offline },
+            ]}
+          />
+          <Text style={styles.engineText}>
+            {isOnline ? 'AI Cloud' : 'AI Offline'}
+          </Text>
+        </View>
+      </View>
+
+      {/* 1.5 Mode Switcher */}
       <View style={styles.modeSwitcher}>
         <TouchableOpacity
-          style={[
-            styles.modeBtn,
-            scanMode === 'vision' && styles.modeBtnActive,
-          ]}
+          style={[styles.modeBtn, scanMode === 'vision' && styles.modeBtnActive]}
           onPress={() => handleSwitchMode('vision')}
+          activeOpacity={0.8}
         >
           <Ionicons
             name="sparkles"
             size={15}
-            color={scanMode === 'vision' ? '#FFFFFF' : COLORS.textSecondary}
+            color={scanMode === 'vision' ? '#FFFFFF' : colors.textSecondary}
           />
           <Text
-            style={[
-              styles.modeText,
-              scanMode === 'vision' && styles.modeTextActive,
-            ]}
+            style={[styles.modeText, scanMode === 'vision' && styles.modeTextActive]}
           >
             Nguyên liệu & Gợi ý món
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[
-            styles.modeBtn,
-            scanMode === 'quick' && styles.modeBtnActive,
-          ]}
+          style={[styles.modeBtn, scanMode === 'quick' && styles.modeBtnActive]}
           onPress={() => handleSwitchMode('quick')}
+          activeOpacity={0.8}
         >
           <Ionicons
             name="flash-outline"
             size={15}
-            color={scanMode === 'quick' ? '#FFFFFF' : COLORS.textSecondary}
+            color={scanMode === 'quick' ? '#FFFFFF' : colors.textSecondary}
           />
           <Text
-            style={[
-              styles.modeText,
-              scanMode === 'quick' && styles.modeTextActive,
-            ]}
+            style={[styles.modeText, scanMode === 'quick' && styles.modeTextActive]}
           >
             Nhận diện nhanh
           </Text>
         </TouchableOpacity>
       </View>
 
-      {/* Photo Preview / Capture Area */}
-      <View style={styles.previewBox}>
+      {/* 2. Main Camera / Image Viewport */}
+      <View style={styles.viewportContainer}>
         {selectedImage ? (
-          <Image source={{ uri: selectedImage }} style={styles.previewImage} />
-        ) : (
-          <View style={styles.placeholderContainer}>
-            <Ionicons
-              name={scanMode === 'vision' ? 'nutrition-outline' : 'fast-food-outline'}
-              size={60}
-              color={COLORS.textMuted}
+          <View style={styles.previewWrapper}>
+            <Image source={{ uri: selectedImage }} style={styles.previewImage} />
+
+            <ScanOverlay
+              isAnalyzing={isBusy}
+              hintText={
+                isBusy
+                  ? scanMode === 'vision'
+                    ? 'AI đang tách nguyên liệu & gợi ý món...'
+                    : 'AI đang phân tích bức ảnh...'
+                  : 'Chạm vào kết quả bên dưới để tùy chỉnh'
+              }
             />
-            <Text style={styles.placeholderText}>
-              {scanMode === 'vision'
-                ? 'Chụp ảnh món ăn hoặc nguyên liệu trong bếp để AI tách từng thành phần, tính calo và gợi ý món nấu'
-                : 'Chụp ảnh món ăn hoặc chọn từ thư viện để AI nhận diện nhanh'}
-            </Text>
+
+            <TouchableOpacity
+              style={styles.retakeFloatingBtn}
+              onPress={handleResetAll}
+              activeOpacity={0.8}
+              accessibilityLabel="Chụp lại ảnh"
+            >
+              <Ionicons name="refresh" size={18} color="#FFFFFF" />
+              <Text style={styles.retakeFloatingText}>Chụp lại</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.viewfinderBox}>
+            <ScanOverlay
+              isAnalyzing={false}
+              hintText={
+                scanMode === 'vision'
+                  ? 'Chụp món ăn hoặc nguyên liệu bếp để AI tách thành phần & gợi ý món nấu'
+                  : 'Đặt món ăn vào chính giữa khung ngắm'
+              }
+            />
           </View>
         )}
       </View>
 
-      {/* Camera Action Buttons */}
-      <View style={styles.btnRow}>
-        <TouchableOpacity
-          style={[styles.cameraBtn, styles.primaryCameraBtn]}
-          onPress={() => handlePickImage(true)}
-          disabled={isBusy}
-        >
-          <Ionicons name="camera" size={20} color="#FFFFFF" />
-          <Text style={styles.btnTextLight}>Chụp ảnh</Text>
-        </TouchableOpacity>
+      {/* 3. Control Panel (Visible when no image selected) */}
+      {!selectedImage && (
+        <View style={styles.controlsSection}>
+          <View style={styles.controlBar}>
+            <TouchableOpacity
+              style={styles.controlSecondaryBtn}
+              onPress={() => handlePickImage(false)}
+              activeOpacity={0.7}
+              accessibilityLabel="Chọn ảnh từ thư viện"
+            >
+              <View style={styles.iconCircle}>
+                <Ionicons name="images-outline" size={22} color={colors.text} />
+              </View>
+              <Text style={styles.controlSecondaryText}>Thư viện</Text>
+            </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[styles.cameraBtn, styles.secondaryCameraBtn]}
-          onPress={() => handlePickImage(false)}
-          disabled={isBusy}
-        >
-          <Ionicons name="images-outline" size={20} color={COLORS.text} />
-          <Text style={styles.btnTextDark}>Chọn từ máy</Text>
-        </TouchableOpacity>
-      </View>
+            <TouchableOpacity
+              style={styles.shutterOuterRing}
+              onPress={() => handlePickImage(true)}
+              activeOpacity={0.85}
+              accessibilityLabel="Chụp ảnh món ăn"
+            >
+              <View style={styles.shutterInnerCircle}>
+                <Ionicons name="camera" size={30} color="#FFFFFF" />
+              </View>
+            </TouchableOpacity>
 
-      {/* AI Analyzing Indicator */}
-      {isBusy && (
-        <View style={styles.analyzingBox}>
-          <ActivityIndicator size="small" color={COLORS.primary} />
-          <Text style={styles.analyzingText}>
-            {scanMode === 'vision'
-              ? 'Gemini Vision AI đang tách nguyên liệu, tính calo & gợi ý món nấu...'
-              : 'Gemini Vision AI đang nhận diện nhanh món ăn...'}
-          </Text>
+            <TouchableOpacity
+              style={styles.controlSecondaryBtn}
+              onPress={handleManualEntry}
+              activeOpacity={0.7}
+              accessibilityLabel="Nhập món thủ công"
+            >
+              <View style={styles.iconCircle}>
+                <Ionicons name="create-outline" size={22} color={colors.text} />
+              </View>
+              <Text style={styles.controlSecondaryText}>Nhập tay</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.tipBox}>
+            <Ionicons name="bulb-outline" size={16} color={colors.primary} />
+            <Text style={styles.tipText}>
+              Chụp ảnh từ trên xuống góc 45° đủ sáng để AI nhận diện nguyên liệu và ước lượng calo chính xác nhất.
+            </Text>
+          </View>
         </View>
       )}
 
-      {/* VISION MODE RESULTS */}
+      {/* 4. Analyzing Feedback Card */}
+      {isBusy && (
+        <View style={styles.analyzingCard}>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <View style={styles.analyzingTextBox}>
+            <Text style={styles.analyzingTitle}>
+              {scanMode === 'vision'
+                ? 'Đang tách nguyên liệu & gợi ý món nấu...'
+                : 'Đang phân tích hình ảnh...'}
+            </Text>
+            <Text style={styles.analyzingDesc}>
+              {scanMode === 'vision'
+                ? 'Gemini Vision AI đang ước lượng calo từng thành phần và tìm công thức phù hợp.'
+                : 'Hệ thống đang đối soát với thư viện món Việt và tính toán dinh dưỡng.'}
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {/* 5. Error Message Display */}
+      {activeError && !isBusy && (
+        <View style={styles.errorCard}>
+          <Ionicons name="alert-circle-outline" size={22} color={colors.danger} />
+          <View style={styles.errorTextBox}>
+            <Text style={styles.errorTitle}>Không thể phân tích</Text>
+            <Text style={styles.errorDesc}>{activeError}</Text>
+          </View>
+          <TouchableOpacity style={styles.errorRetryBtn} onPress={handleResetAll}>
+            <Text style={styles.errorRetryText}>Thử lại</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* 6A. VISION MODE RESULTS: Ingredients + Calories + Recipe Suggestions */}
       {scanMode === 'vision' && analysis && !isVisionAnalyzing && (
         <View>
           {analysis.source === 'demo_fallback' && (
@@ -370,266 +506,626 @@ export function ScanScreen() {
         </View>
       )}
 
-      {/* QUICK TFLITE MODE RESULTS */}
-      {scanMode === 'quick' && candidates.length > 0 && !isQuickAnalyzing && (
+      {/* 6B. QUICK MODE RESULTS: Dish Candidates */}
+      {scanMode === 'quick' && !isRecognizing && candidates.length > 0 && (
         <View style={styles.resultsContainer}>
-          <Text style={styles.resultTitle}>
-            Kết quả đề xuất ({candidates.length} món phù hợp)
-          </Text>
-          <Text style={styles.resultSubtitle}>
-            Chọn món ăn chính xác để xác nhận khẩu phần và dinh dưỡng:
-          </Text>
+          <View style={styles.resultsHeader}>
+            <Text style={styles.resultsTitle}>Kết quả đề xuất</Text>
+            <Text style={styles.resultsBadge}>
+              {candidates.length} món phù hợp
+            </Text>
+          </View>
 
-          {candidates.map((cand, idx) => (
+          {bestCandidate && (
             <TouchableOpacity
-              key={cand.food.id}
-              style={styles.candidateCard}
-              onPress={() => handleSelectDish(cand)}
+              style={styles.bestMatchCard}
+              onPress={() => handleSelectDish(bestCandidate)}
+              activeOpacity={0.85}
             >
-              <View style={styles.candidateHeader}>
-                <View style={{ flex: 1 }}>
-                  <View style={styles.nameRow}>
-                    <Text style={styles.dishName}>{cand.food.name}</Text>
-                    {idx === 0 && (
-                      <View style={styles.bestMatchBadge}>
-                        <Text style={styles.bestMatchText}>Khớp nhất</Text>
-                      </View>
-                    )}
+              <View style={styles.bestMatchHeader}>
+                <View style={styles.bestMatchTitleGroup}>
+                  <View style={styles.bestTag}>
+                    <Ionicons name="star" size={12} color="#D97706" />
+                    <Text style={styles.bestTagText}>Khớp nhất</Text>
                   </View>
+                  <Text style={styles.dishName}>{bestCandidate.food.name}</Text>
                   <Text style={styles.dishMeta}>
-                    {cand.food.category} • Đơn vị: {cand.food.servingUnit}
+                    {bestCandidate.food.category} • Khẩu phần:{' '}
+                    {bestCandidate.food.servingWeightGrams}g /{' '}
+                    {bestCandidate.food.servingUnit}
                   </Text>
                 </View>
 
                 <View style={styles.confidenceBadge}>
-                  <Text style={styles.confidenceText}>
-                    {Math.round(cand.confidence * 100)}%
+                  <Text style={styles.confidenceNumber}>
+                    {Math.round(bestCandidate.confidence * 100)}%
                   </Text>
+                  <Text style={styles.confidenceLabel}>độ tin cậy</Text>
                 </View>
               </View>
 
-              <View style={styles.macroPillRow}>
-                <Text style={styles.macroPill}>🔥 {cand.food.calories} kcal</Text>
-                <Text style={styles.macroPill}>🥩 {cand.food.protein}g đạm</Text>
-                <Text style={styles.macroPill}>🍚 {cand.food.carbs}g tinh bột</Text>
-                <Text style={styles.macroPill}>🥑 {cand.food.fat}g béo</Text>
+              <View style={styles.macroGrid}>
+                <View style={styles.macroItem}>
+                  <Text style={styles.macroEmoji}>🔥</Text>
+                  <Text style={styles.macroValue}>
+                    {bestCandidate.food.calories}
+                  </Text>
+                  <Text style={styles.macroLabel}>kcal</Text>
+                </View>
+
+                <View style={styles.macroDivider} />
+
+                <View style={styles.macroItem}>
+                  <Text style={styles.macroEmoji}>🥩</Text>
+                  <Text style={styles.macroValue}>
+                    {bestCandidate.food.protein}g
+                  </Text>
+                  <Text style={styles.macroLabel}>đạm</Text>
+                </View>
+
+                <View style={styles.macroDivider} />
+
+                <View style={styles.macroItem}>
+                  <Text style={styles.macroEmoji}>🍚</Text>
+                  <Text style={styles.macroValue}>
+                    {bestCandidate.food.carbs}g
+                  </Text>
+                  <Text style={styles.macroLabel}>tinh bột</Text>
+                </View>
+
+                <View style={styles.macroDivider} />
+
+                <View style={styles.macroItem}>
+                  <Text style={styles.macroEmoji}>🥑</Text>
+                  <Text style={styles.macroValue}>
+                    {bestCandidate.food.fat}g
+                  </Text>
+                  <Text style={styles.macroLabel}>chất béo</Text>
+                </View>
+              </View>
+
+              <View style={styles.confirmBtn}>
+                <Text style={styles.confirmBtnText}>Xác nhận & Tùy chỉnh</Text>
+                <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
               </View>
             </TouchableOpacity>
-          ))}
+          )}
+
+          {alternativeCandidates.length > 0 && (
+            <View style={styles.alternativesSection}>
+              <Text style={styles.alternativesTitle}>
+                Các gợi ý tương tự khác:
+              </Text>
+
+              {alternativeCandidates.map((candidate) => (
+                <TouchableOpacity
+                  key={candidate.food.id}
+                  style={styles.altCard}
+                  onPress={() => handleSelectDish(candidate)}
+                  activeOpacity={0.7}
+                >
+                  <View style={styles.altLeft}>
+                    <Text style={styles.altName}>{candidate.food.name}</Text>
+                    <Text style={styles.altMeta}>
+                      {candidate.food.category} • {candidate.food.calories} kcal •{' '}
+                      {candidate.food.servingUnit}
+                    </Text>
+                  </View>
+
+                  <View style={styles.altRight}>
+                    <View style={styles.altConfidenceBadge}>
+                      <Text style={styles.altConfidenceText}>
+                        {Math.round(candidate.confidence * 100)}%
+                      </Text>
+                    </View>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={18}
+                      color={colors.textMuted}
+                    />
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+
+          <View style={styles.fallbackBox}>
+            <Text style={styles.fallbackText}>Chưa đúng món bạn đang ăn?</Text>
+            <TouchableOpacity
+              style={styles.manualEntryBtn}
+              onPress={handleManualEntry}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="search" size={16} color={colors.primary} />
+              <Text style={styles.manualEntryText}>
+                Tìm kiếm hoặc Nhập thủ công
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
       )}
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  content: {
-    padding: 16,
-    paddingBottom: 110,
-  },
-  modeSwitcher: {
-    flexDirection: 'row',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 4,
-  },
-  modeBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 9,
-    borderRadius: 9,
-    gap: 6,
-  },
-  modeBtnActive: {
-    backgroundColor: COLORS.primary,
-  },
-  modeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-  },
-  modeTextActive: {
-    color: '#FFFFFF',
-  },
-  previewBox: {
-    height: 220,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  previewImage: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
-  },
-  placeholderContainer: {
-    alignItems: 'center',
-    paddingHorizontal: 24,
-  },
-  placeholderText: {
-    marginTop: 10,
-    fontSize: 13,
-    color: COLORS.textMuted,
-    textAlign: 'center',
-    lineHeight: 19,
-  },
-  btnRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 14,
-  },
-  cameraBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    borderRadius: 12,
-    gap: 8,
-  },
-  primaryCameraBtn: {
-    backgroundColor: COLORS.primary,
-  },
-  secondaryCameraBtn: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  btnTextLight: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  btnTextDark: {
-    color: COLORS.text,
-    fontWeight: '600',
-    fontSize: 14,
-  },
-  analyzingBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#ECFDF5',
-    padding: 12,
-    borderRadius: 10,
-    marginTop: 16,
-    gap: 8,
-  },
-  analyzingText: {
-    flex: 1,
-    fontSize: 13,
-    color: COLORS.primaryDark,
-    fontWeight: '500',
-  },
-  demoBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    backgroundColor: '#FFFBEB',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: 10,
-    padding: 10,
-    marginTop: 14,
-  },
-  demoBannerText: {
-    flex: 1,
-    fontSize: 12,
-    color: '#92400E',
-    lineHeight: 17,
-  },
-  resultsContainer: {
-    marginTop: 20,
-  },
-  resultTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  resultSubtitle: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-    marginBottom: 12,
-  },
-  candidateCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  candidateHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  dishName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  bestMatchBadge: {
-    backgroundColor: '#FEF3C7',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  bestMatchText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#D97706',
-  },
-  dishMeta: {
-    fontSize: 12,
-    color: COLORS.textMuted,
-    marginTop: 2,
-  },
-  confidenceBadge: {
-    backgroundColor: COLORS.primaryLight,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  confidenceText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
-  },
-  macroPillRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 10,
-    flexWrap: 'wrap',
-  },
-  macroPill: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    backgroundColor: COLORS.background,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-});
+const createStyles = (colors: AppColors, isDark: boolean) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    content: {
+      padding: 16,
+      paddingBottom: 120,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 12,
+    },
+    headerTitle: {
+      fontSize: 22,
+      fontWeight: '800',
+      color: colors.text,
+      letterSpacing: -0.5,
+    },
+    headerSubtitle: {
+      fontSize: 13,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+    engineBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: isDark ? colors.cardElevated : colors.primaryLight,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 12,
+      gap: 6,
+    },
+    engineDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+    },
+    engineText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    modeSwitcher: {
+      flexDirection: 'row',
+      backgroundColor: colors.card,
+      borderRadius: 12,
+      padding: 4,
+      marginBottom: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 4,
+    },
+    modeBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 9,
+      borderRadius: 9,
+      gap: 6,
+    },
+    modeBtnActive: {
+      backgroundColor: colors.primary,
+    },
+    modeText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    modeTextActive: {
+      color: '#FFFFFF',
+    },
+    viewportContainer: {
+      width: '100%',
+      aspectRatio: 4 / 3,
+      borderRadius: 20,
+      overflow: 'hidden',
+      backgroundColor: '#0F172A',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.15,
+      shadowRadius: 12,
+      elevation: 6,
+    },
+    viewfinderBox: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: '#0A0F1D',
+    },
+    previewWrapper: {
+      width: '100%',
+      height: '100%',
+      position: 'relative',
+    },
+    previewImage: {
+      width: '100%',
+      height: '100%',
+      resizeMode: 'cover',
+    },
+    retakeFloatingBtn: {
+      position: 'absolute',
+      top: 14,
+      right: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: 'rgba(15, 23, 42, 0.75)',
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 20,
+      gap: 6,
+      zIndex: 20,
+    },
+    retakeFloatingText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    controlsSection: {
+      marginTop: 18,
+    },
+    controlBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-around',
+      paddingVertical: 8,
+    },
+    controlSecondaryBtn: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      minWidth: 72,
+    },
+    iconCircle: {
+      width: 50,
+      height: 50,
+      borderRadius: 25,
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 6,
+    },
+    controlSecondaryText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.text,
+    },
+    shutterOuterRing: {
+      width: 76,
+      height: 76,
+      borderRadius: 38,
+      borderWidth: 4,
+      borderColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'transparent',
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.35,
+      shadowRadius: 10,
+      elevation: 6,
+    },
+    shutterInnerCircle: {
+      width: 60,
+      height: 60,
+      borderRadius: 30,
+      backgroundColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    tipBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 14,
+      marginTop: 16,
+      gap: 10,
+    },
+    tipText: {
+      flex: 1,
+      fontSize: 12,
+      color: colors.textSecondary,
+      lineHeight: 17,
+    },
+    analyzingCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.card,
+      borderWidth: 1.5,
+      borderColor: colors.primary,
+      padding: 14,
+      borderRadius: 16,
+      marginTop: 18,
+      gap: 12,
+    },
+    analyzingTextBox: {
+      flex: 1,
+    },
+    analyzingTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    analyzingDesc: {
+      fontSize: 12,
+      color: colors.textMuted,
+      marginTop: 2,
+    },
+    demoBanner: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+      backgroundColor: '#FFFBEB',
+      borderWidth: 1,
+      borderColor: '#FDE68A',
+      borderRadius: 12,
+      padding: 10,
+      marginTop: 14,
+    },
+    demoBannerText: {
+      flex: 1,
+      fontSize: 12,
+      color: '#92400E',
+      lineHeight: 17,
+    },
+    errorCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: isDark ? 'rgba(239, 68, 68, 0.15)' : '#FEF2F2',
+      borderWidth: 1,
+      borderColor: colors.danger,
+      padding: 14,
+      borderRadius: 16,
+      marginTop: 18,
+      gap: 10,
+    },
+    errorTextBox: {
+      flex: 1,
+    },
+    errorTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.danger,
+    },
+    errorDesc: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+    errorRetryBtn: {
+      backgroundColor: colors.danger,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    errorRetryText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    resultsContainer: {
+      marginTop: 20,
+    },
+    resultsHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 12,
+    },
+    resultsTitle: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: colors.text,
+    },
+    resultsBadge: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.primary,
+    },
+    bestMatchCard: {
+      backgroundColor: colors.card,
+      borderRadius: 20,
+      padding: 18,
+      borderWidth: 2,
+      borderColor: colors.neonMint,
+      shadowColor: colors.neonMint,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.2,
+      shadowRadius: 12,
+      elevation: 5,
+    },
+    bestMatchHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+    },
+    bestMatchTitleGroup: {
+      flex: 1,
+      paddingRight: 8,
+    },
+    bestTag: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      backgroundColor: '#FEF3C7',
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 6,
+      gap: 4,
+      marginBottom: 6,
+    },
+    bestTagText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: '#D97706',
+    },
+    dishName: {
+      fontSize: 20,
+      fontWeight: '800',
+      color: colors.text,
+      lineHeight: 26,
+    },
+    dishMeta: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 4,
+    },
+    confidenceBadge: {
+      backgroundColor: colors.primaryLight,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 12,
+      alignItems: 'center',
+    },
+    confidenceNumber: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: colors.primary,
+    },
+    confidenceLabel: {
+      fontSize: 9,
+      fontWeight: '600',
+      color: colors.primary,
+      marginTop: -2,
+    },
+    macroGrid: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: isDark ? colors.cardElevated : colors.borderLight,
+      borderRadius: 14,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+      marginTop: 14,
+    },
+    macroItem: {
+      alignItems: 'center',
+      flex: 1,
+    },
+    macroEmoji: {
+      fontSize: 13,
+      marginBottom: 2,
+    },
+    macroValue: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    macroLabel: {
+      fontSize: 10,
+      color: colors.textMuted,
+      marginTop: 1,
+    },
+    macroDivider: {
+      width: 1,
+      height: 24,
+      backgroundColor: colors.border,
+    },
+    confirmBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primary,
+      paddingVertical: 12,
+      borderRadius: 12,
+      marginTop: 14,
+      gap: 6,
+    },
+    confirmBtnText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    alternativesSection: {
+      marginTop: 18,
+    },
+    alternativesTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      marginBottom: 8,
+    },
+    altCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.card,
+      borderRadius: 14,
+      padding: 12,
+      marginBottom: 8,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    altLeft: {
+      flex: 1,
+      paddingRight: 8,
+    },
+    altName: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    altMeta: {
+      fontSize: 11,
+      color: colors.textMuted,
+      marginTop: 2,
+    },
+    altRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    altConfidenceBadge: {
+      backgroundColor: isDark ? colors.cardElevated : colors.borderLight,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 8,
+    },
+    altConfidenceText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    fallbackBox: {
+      alignItems: 'center',
+      marginTop: 16,
+      paddingVertical: 8,
+    },
+    fallbackText: {
+      fontSize: 13,
+      color: colors.textMuted,
+      marginBottom: 8,
+    },
+    manualEntryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 20,
+      gap: 8,
+    },
+    manualEntryText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.primary,
+    },
+  });
 
 export default ScanScreen;

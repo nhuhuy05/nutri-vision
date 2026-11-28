@@ -14,7 +14,6 @@ const outDir = mkdtempSync(path.join(tmpdir(), 'nutrivision-vision-test-'));
 execFileSync(
   path.join(projectRoot, 'node_modules', '.bin', 'tsc'),
   [
-    '--ignoreConfig',
     '--noCheck',
     '--outDir',
     outDir,
