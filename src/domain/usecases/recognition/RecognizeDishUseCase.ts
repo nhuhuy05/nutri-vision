@@ -6,7 +6,11 @@ import { Failure } from '../../common/Failure';
 export class RecognizeDishUseCase {
   constructor(private recognitionRepo: IFoodRecognitionRepository) {}
 
-  async execute(imageUri: string): Promise<Result<RecognitionResult[], Failure>> {
-    return this.recognitionRepo.recognizeDish(imageUri);
+  async execute(
+    imageUri: string,
+    imageBase64?: string,
+    mimeType?: string
+  ): Promise<Result<RecognitionResult[], Failure>> {
+    return this.recognitionRepo.recognizeDish(imageUri, imageBase64, mimeType);
   }
 }
