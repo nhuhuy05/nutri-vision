@@ -43,7 +43,9 @@
           "photosPermission": "Ứng dụng cần quyền truy cập thư viện để chọn ảnh món ăn.",
           "cameraPermission": "Ứng dụng cần quyền mở máy ảnh để chụp và nhận diện món ăn."
         }
-      ]
+      ],
+      "react-native-fast-tflite",
+      "expo-asset"
     ],
     "extra": {
       "router": {

@@ -29,7 +29,7 @@ NutriVision kết hợp 2 động cơ AI hoạt động thông qua bộ điều 
 
 2. **`TFLiteEngine.ts` (On-Device Local AI)**:
    - Chạy hoàn toàn trên thiết bị (Offline 100%).
-   - Cung cấp Top-K ứng viên từ ảnh chụp theo danh mục 14 món chuẩn trong `labels.vi.json` (khớp 1-1 với `vietnameseFoods.ts`).
+   - Model `v1.0.0` hiện phủ **10/14 món Việt** từ dataset sạch trong `labels.vi.json` (tất cả 14 món vẫn giữ nguyên trong SQLite `vietnameseFoods.ts` để tra cứu thủ công; 4 món `pho-ga`, `banh-mi-op-la`, `cha-gio`, `ca-phe-sua-da` sẽ bổ sung ở `v1.1.0`).
 
 ---
 
@@ -38,10 +38,10 @@ NutriVision kết hợp 2 động cơ AI hoạt động thông qua bộ điều 
 > **Cảnh báo tránh sai âm thầm:** Keras `MobileNetV3Large` mặc định (`include_preprocessing=True`) **đã nhúng sẵn lớp `Rescaling` (`x / 127.5 - 1.0`)** bên trong model. **TUYỆT ĐỐI KHÔNG** chia pixel cho `255` hay đưa về `[-1, 1]` ở phía TypeScript, nếu không ảnh sẽ bị chuẩn hóa 2 lần (double normalization).
 
 ### Hợp đồng Input / Output bắt buộc
-- **Kiến trúc**: `tf.keras.applications.MobileNetV3Large(input_shape=(224, 224, 3), include_top=False, include_preprocessing=True)` + `Dense(14, activation='softmax')`.
+- **Kiến trúc**: `tf.keras.applications.MobileNetV3Large(input_shape=(224, 224, 3), include_top=False, include_preprocessing=True)` + `Dense(10, activation='softmax')`.
 - **Quantization**: `optimizations=[tf.lite.Optimize.DEFAULT]` + `supported_types=[tf.float16]` (nén trọng số sang float16; **giữ nguyên input/output là `float32`**).
 - **Input tensor**: `[1, 224, 224, 3]`, `float32` (`Float32Array`, đúng `602.112` bytes), kênh màu **`RGB`**, dải giá trị **`[0, 255]`**, tiền xử lý **center-crop `1:1`** trước khi resize bilinear `224×224`.
-- **Output tensor**: `[1, 14]`, `float32` (xác suất Softmax).
+- **Output tensor**: `[1, 10]`, `float32` (xác suất Softmax cho 10 lớp trong `labels.vi.json`).
 
 ### Quy trình tích hợp Native (Đợt 2)
 1. Chạy `scripts/ml/train_vn_food_classifier.py` trên Google Colab để tạo `food_classifier.tflite` và kiểm chứng với `tf.lite.Interpreter`.

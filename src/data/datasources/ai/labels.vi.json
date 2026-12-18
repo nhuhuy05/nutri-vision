@@ -1,5 +1,5 @@
 {
-  "modelVersion": "0.1.0-pending",
+  "modelVersion": "1.0.0",
   "labelsVersion": "1.0.0",
   "preprocessing": {
     "inputShape": [1, 224, 224, 3],
@@ -12,18 +12,14 @@
   },
   "classes": [
     { "index": 0, "id": "pho-bo", "name": "Phở bò tái nạm" },
-    { "index": 1, "id": "pho-ga", "name": "Phở gà ta" },
-    { "index": 2, "id": "bun-bo-hue", "name": "Bún bò Huế" },
-    { "index": 3, "id": "com-tam-suon-bi-cha", "name": "Cơm tấm sườn bì chả" },
-    { "index": 4, "id": "banh-mi-thit", "name": "Bánh mì thịt pate chả" },
-    { "index": 5, "id": "banh-mi-op-la", "name": "Bánh mì ốp la (2 trứng)" },
-    { "index": 6, "id": "bun-cha", "name": "Bún chả Hà Nội" },
-    { "index": 7, "id": "goi-cuon", "name": "Gỏi cuốn tôm thịt (2 cuốn)" },
-    { "index": 8, "id": "cha-gio", "name": "Chả giò / Nem rán (3 cuốn)" },
-    { "index": 9, "id": "com-ga-xoi-mo", "name": "Cơm gà xối mỡ" },
-    { "index": 10, "id": "canh-chua-ca", "name": "Canh chua cá lóc" },
-    { "index": 11, "id": "thit-kho-tau", "name": "Thịt kho tàu nước dừa" },
-    { "index": 12, "id": "bo-kho", "name": "Bò kho bánh mì / hủ tiếu" },
-    { "index": 13, "id": "ca-phe-sua-da", "name": "Cà phê sữa đá" }
+    { "index": 1, "id": "bun-bo-hue", "name": "Bún bò Huế" },
+    { "index": 2, "id": "com-tam-suon-bi-cha", "name": "Cơm tấm sườn bì chả" },
+    { "index": 3, "id": "banh-mi-thit", "name": "Bánh mì thịt pate chả" },
+    { "index": 4, "id": "bun-cha", "name": "Bún chả Hà Nội" },
+    { "index": 5, "id": "goi-cuon", "name": "Gỏi cuốn tôm thịt (2 cuốn)" },
+    { "index": 6, "id": "com-ga-xoi-mo", "name": "Cơm gà xối mỡ" },
+    { "index": 7, "id": "canh-chua-ca", "name": "Canh chua cá lóc" },
+    { "index": 8, "id": "thit-kho-tau", "name": "Thịt kho tàu nước dừa" },
+    { "index": 9, "id": "bo-kho", "name": "Bò kho bánh mì / hủ tiếu" }
   ]
 }
