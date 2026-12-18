@@ -8,6 +8,8 @@ export * from './meal/DeleteMealLogUseCase';
 export * from './summary/GetDailySummaryUseCase';
 export * from './report/GetWeeklyReportUseCase';
 export * from './recognition/RecognizeDishUseCase';
+export * from './recognition/AnalyzeIngredientsUseCase';
+export * from './recognition/SuggestRecipesFromIngredientsUseCase';
 export * from './goals/GetDailyGoalsUseCase';
 export * from './goals/UpdateDailyGoalsUseCase';
 export * from './auth/SignUpUseCase';

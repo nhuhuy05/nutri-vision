@@ -5,3 +5,4 @@ export * from './AuthRepositoryImpl';
 export * from './ProfileRepositoryImpl';
 export * from './SyncRepositoryImpl';
 export * from './FoodRecognitionRepositoryImpl';
+export * from './IngredientAnalysisRepositoryImpl';
