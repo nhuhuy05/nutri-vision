@@ -10,7 +10,6 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme';
@@ -27,7 +26,6 @@ export function SignInScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
-  const [hasCompletedSetup, setHasCompletedSetup] = useState(false);
 
   const {
     login,
@@ -36,7 +34,9 @@ export function SignInScreen() {
     loadSavedEmail,
     isLoading,
     error,
+    user,
   } = useAuthStore();
+  const hasCompletedSetup = Boolean(user?.isOnboardingCompleted);
 
   useEffect(() => {
     const initScreen = async () => {
@@ -46,12 +46,6 @@ export function SignInScreen() {
         setEmail((prev) => prev || saved);
       }
 
-      try {
-        const setupDone = await AsyncStorage.getItem('@nutrivision_has_completed_setup');
-        setHasCompletedSetup(setupDone === 'true');
-      } catch {
-        setHasCompletedSetup(false);
-      }
     };
     initScreen();
   }, [loadSavedEmail]);
@@ -81,6 +75,15 @@ export function SignInScreen() {
 
       const success = await register(cleanEmail, password, name.trim());
       if (success) {
+        if (!useAuthStore.getState().isAuthenticated) {
+          notify.toast('Hãy xác nhận email, sau đó đăng nhập để đồng bộ dữ liệu.');
+          setIsSignUpMode(false);
+          return;
+        }
+        if (hasCompletedSetup) {
+          router.replace('/(tabs)');
+          return;
+        }
         notify.confirm(
           'Đăng ký thành công! 🎉',
           'Chào mừng bạn đến với NutriVision! Hãy cùng thiết lập chỉ số dinh dưỡng cá nhân nhé.',

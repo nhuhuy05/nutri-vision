@@ -2,6 +2,7 @@ import { eq, and, isNull, desc, asc, sql } from 'drizzle-orm';
 import { getDrizzleDb, schema } from './db/connection';
 import { MealLogRow, MealLogInsertData } from '../../dto/local';
 import { GUEST_USER_ID } from '../../../domain/constants/defaultGoals';
+import { toUserProfileEntity, toUserProfileInsertRow } from '../../mappers/profileMapper';
 
 const mealLogProjection = {
   id: schema.mealItems.id,
@@ -18,20 +19,33 @@ const mealLogProjection = {
   photoUri: schema.meals.photoUri,
   createdAt: schema.mealItems.createdAt,
   updatedAt: schema.mealItems.updatedAt,
+  deletedAt: schema.mealItems.deletedAt,
+  weightGrams: schema.mealItems.weightGrams,
   synced: schema.mealItems.synced,
 };
 
 export class MealLogLocalDataSource {
   async insertOrUpdate(data: MealLogInsertData): Promise<void> {
     const db = await getDrizzleDb();
+    db.transaction((tx) => {
+      const existing = tx.select({ updatedAt: schema.mealItems.updatedAt }).from(schema.mealItems)
+        .where(eq(schema.mealItems.id, data.id)).get();
+      if (data.synced && existing && existing.updatedAt > (data.updatedAt ?? 0)) return;
+      this.writeMeal(tx, data, existing?.updatedAt);
+    });
+  }
+
+  private writeMeal(db: Pick<Awaited<ReturnType<typeof getDrizzleDb>>, 'insert' | 'select'>, data: MealLogInsertData, previousTimestamp = 0) {
     const nowMs = Date.now();
+    const updatedAt = data.synced ? data.updatedAt ?? nowMs : Math.max(previousTimestamp + 1, nowMs);
+    const createdAt = data.createdAt ?? nowMs;
     const userId = data.userId || GUEST_USER_ID;
     const mealId = `meal_${data.id}`;
     const syncedNum = data.synced ? 1 : 0;
     const multiplier = data.portionMultiplier > 0 ? data.portionMultiplier : 1;
 
     // 1. Đảm bảo user_profiles tồn tại trước khi ghi khóa ngoại
-    await db
+    db
       .insert(schema.userProfiles)
       .values({
         id: userId,
@@ -40,21 +54,21 @@ export class MealLogLocalDataSource {
         createdAt: nowMs,
         updatedAt: nowMs,
       })
-      .onConflictDoNothing();
+      .onConflictDoNothing().run();
 
     // 2. Kiểm tra food_id có nằm trong bảng foods hay không để tránh lỗi Foreign Key
     let validFoodId: string | null = null;
     let baseGrams = 100;
     let servingLabel = '1 khẩu phần';
     if (data.foodId) {
-      const existingFood = await db
+      const existingFood = db
         .select({ id: schema.foods.id })
         .from(schema.foods)
         .where(eq(schema.foods.id, data.foodId))
-        .limit(1);
+        .limit(1).all();
       if (existingFood.length > 0) {
         validFoodId = existingFood[0].id;
-        const defaultServing = await db
+        const defaultServing = db
           .select({
             grams: schema.foodServings.grams,
             label: schema.foodServings.label,
@@ -67,7 +81,7 @@ export class MealLogLocalDataSource {
               isNull(schema.foodServings.deletedAt)
             )
           )
-          .limit(1);
+          .limit(1).all();
         if (defaultServing.length > 0) {
           baseGrams = defaultServing[0].grams > 0 ? defaultServing[0].grams : 100;
           servingLabel = defaultServing[0].label || servingLabel;
@@ -75,21 +89,21 @@ export class MealLogLocalDataSource {
       }
     }
 
-    const weightGrams = Math.max(Math.round(multiplier * baseGrams), 1);
+    const weightGrams = data.weightGrams ?? Math.max(Math.round(multiplier * baseGrams), 1);
 
     // 3. Upsert bảng bữa ăn (meals)
-    await db
+    db
       .insert(schema.meals)
       .values({
         id: mealId,
         userId,
         date: data.date,
-        loggedAt: nowMs,
+        loggedAt: createdAt,
         mealType: data.mealType,
         photoUri: data.photoUri ?? null,
         loggedVia: data.photoUri ? 'ai_camera' : 'manual',
-        createdAt: nowMs,
-        updatedAt: nowMs,
+        createdAt,
+        updatedAt,
         deletedAt: null,
         synced: syncedNum,
       })
@@ -97,15 +111,16 @@ export class MealLogLocalDataSource {
         target: schema.meals.id,
         set: {
           mealType: data.mealType,
+          date: data.date,
           photoUri: data.photoUri ?? null,
-          updatedAt: nowMs,
+          updatedAt,
           deletedAt: null,
           synced: syncedNum,
         },
-      });
+      }).run();
 
     // 4. Upsert snapshot món ăn (meal_items)
-    await db
+    db
       .insert(schema.mealItems)
       .values({
         id: data.id,
@@ -123,9 +138,9 @@ export class MealLogLocalDataSource {
         fiber: 0,
         sugar: 0,
         sodiumMg: 0,
-        createdAt: nowMs,
-        updatedAt: nowMs,
-        deletedAt: null,
+        createdAt,
+        updatedAt,
+        deletedAt: data.deletedAt ?? null,
         synced: syncedNum,
       })
       .onConflictDoUpdate({
@@ -140,69 +155,64 @@ export class MealLogLocalDataSource {
           protein: data.protein,
           carbs: data.carbs,
           fat: data.fat,
-          updatedAt: nowMs,
-          deletedAt: null,
+          updatedAt,
+          deletedAt: data.deletedAt ?? null,
           synced: syncedNum,
         },
-      });
+      }).run();
   }
 
-  async getByDate(date: string): Promise<MealLogRow[]> {
+  async getByDate(date: string, userId: string): Promise<MealLogRow[]> {
     const db = await getDrizzleDb();
     return db
       .select(mealLogProjection)
       .from(schema.mealItems)
       .innerJoin(schema.meals, eq(schema.mealItems.mealId, schema.meals.id))
-      .where(and(eq(schema.meals.date, date), isNull(schema.mealItems.deletedAt)))
+      .where(and(eq(schema.meals.userId, userId), eq(schema.meals.date, date), isNull(schema.mealItems.deletedAt)))
       .orderBy(asc(schema.mealItems.createdAt));
   }
 
-  async getAll(): Promise<MealLogRow[]> {
+  async getAll(userId: string): Promise<MealLogRow[]> {
     const db = await getDrizzleDb();
     return db
       .select(mealLogProjection)
       .from(schema.mealItems)
       .innerJoin(schema.meals, eq(schema.mealItems.mealId, schema.meals.id))
-      .where(isNull(schema.mealItems.deletedAt))
+      .where(and(eq(schema.meals.userId, userId), isNull(schema.mealItems.deletedAt)))
       .orderBy(desc(schema.meals.date), desc(schema.mealItems.createdAt));
   }
 
-  async softDelete(id: string): Promise<void> {
+  async softDelete(id: string, userId: string): Promise<void> {
     const db = await getDrizzleDb();
     const nowMs = Date.now();
     await db
       .update(schema.mealItems)
       .set({
         deletedAt: nowMs,
-        updatedAt: nowMs,
+        updatedAt: sql`MAX(${schema.mealItems.updatedAt} + 1, ${nowMs})`,
         synced: 0,
       })
-      .where(eq(schema.mealItems.id, id));
+      .where(and(eq(schema.mealItems.id, id), eq(schema.mealItems.userId, userId), isNull(schema.mealItems.deletedAt)));
   }
 
-  async getPendingSync(): Promise<MealLogRow[]> {
+  async getPendingSync(userId: string): Promise<MealLogRow[]> {
     const db = await getDrizzleDb();
     return db
       .select(mealLogProjection)
       .from(schema.mealItems)
       .innerJoin(schema.meals, eq(schema.mealItems.mealId, schema.meals.id))
-      .where(eq(schema.mealItems.synced, 0));
+      .where(and(eq(schema.meals.userId, userId), eq(schema.mealItems.synced, 0)));
   }
 
-  async markAsSynced(id: string): Promise<void> {
-    const db = await getDrizzleDb();
-    await db
-      .update(schema.mealItems)
-      .set({ synced: 1 })
-      .where(eq(schema.mealItems.id, id));
-  }
-
-  async migrateGuestLogs(targetUserId: string): Promise<number> {
+  async migrateGuestLogs(targetUserId: string, adoptGuestGoals: boolean): Promise<number> {
+    if (!targetUserId || targetUserId === GUEST_USER_ID) {
+      return 0;
+    }
     const db = await getDrizzleDb();
     const nowMs = Date.now();
 
-    // 1. Đảm bảo user_profiles của targetUserId đã tồn tại trong SQLite
-    await db
+    return db.transaction((tx) => {
+      tx
       .insert(schema.userProfiles)
       .values({
         id: targetUserId,
@@ -211,44 +221,103 @@ export class MealLogLocalDataSource {
         createdAt: nowMs,
         updatedAt: nowMs,
       })
-      .onConflictDoNothing();
+      .onConflictDoNothing().run();
+
+      const guest = tx.select().from(schema.userProfiles)
+        .where(eq(schema.userProfiles.id, GUEST_USER_ID)).get();
+      const target = tx.select().from(schema.userProfiles)
+        .where(eq(schema.userProfiles.id, targetUserId)).get();
+
+      if (guest?.isOnboardingCompleted && target && !target.isOnboardingCompleted && adoptGuestGoals) {
+        const profile = {
+          ...toUserProfileEntity(guest),
+          id: target.id,
+          name: target.name ?? 'Người dùng NutriVision',
+          email: target.email ?? '',
+          avatarUrl: target.avatarUrl ?? undefined,
+        };
+        const { id, createdAt, ...fields } = toUserProfileInsertRow(profile, {
+          synced: false,
+          nowMs: Math.max(nowMs, target.updatedAt + 1),
+        });
+        tx.update(schema.userProfiles).set(fields).where(eq(schema.userProfiles.id, id)).run();
+      }
+
+      if (guest?.isOnboardingCompleted) {
+        const { id, createdAt, ...fields } = toUserProfileInsertRow({
+          id: guest.id, email: 'khach@nutrivision.app', name: 'Khách (Offline)',
+        }, { nowMs });
+        tx.update(schema.userProfiles).set(fields).where(eq(schema.userProfiles.id, id)).run();
+      }
 
     // 2. Chuyển tất cả meals của khách sang targetUserId
-    await db
+    tx
       .update(schema.meals)
       .set({
         userId: targetUserId,
         updatedAt: nowMs,
         synced: 0,
       })
-      .where(eq(schema.meals.userId, GUEST_USER_ID));
+      .where(eq(schema.meals.userId, GUEST_USER_ID)).run();
 
     // 3. Chuyển tất cả meal_items của khách sang targetUserId
-    await db
+    const movedMeals = tx
       .update(schema.mealItems)
       .set({
         userId: targetUserId,
         updatedAt: nowMs,
         synced: 0,
       })
-      .where(eq(schema.mealItems.userId, GUEST_USER_ID));
+      .where(eq(schema.mealItems.userId, GUEST_USER_ID)).run();
 
-    // 4. Chuyển mục tiêu nutrition_goals nếu có
-    await db
-      .update(schema.nutritionGoals)
-      .set({
-        userId: targetUserId,
-        updatedAt: nowMs,
-        synced: 0,
-      })
-      .where(eq(schema.nutritionGoals.userId, GUEST_USER_ID));
+    // 4. Chuyển mục tiêu nutrition_goals do người dùng thiết lập (đổi khóa chính sang targetUserId để không trùng PK trên Supabase)
+    const guestGoals = tx
+      .select()
+      .from(schema.nutritionGoals)
+      .where(eq(schema.nutritionGoals.userId, GUEST_USER_ID)).all();
 
-    // 5. Đếm số bản ghi chờ đồng bộ sau khi chuyển
-    const pendingItems = await db
-      .select({ id: schema.mealItems.id })
-      .from(schema.mealItems)
-      .where(and(eq(schema.mealItems.userId, targetUserId), eq(schema.mealItems.synced, 0)));
+    for (const goal of guestGoals) {
+      // Bỏ qua dòng mặc định 'goal_guest_user_id' do seed tạo tự động
+      if (goal.id === `goal_${GUEST_USER_ID}` && goal.source === 'auto') {
+        continue;
+      }
+      const newGoalId = `goal_${targetUserId}_${goal.effectiveFrom}`;
+      if (adoptGuestGoals) {
+        tx.insert(schema.nutritionGoals).values({
+          ...goal,
+          id: newGoalId,
+          userId: targetUserId,
+          synced: 0,
+        }).onConflictDoNothing().run();
+      }
+      tx.delete(schema.nutritionGoals).where(eq(schema.nutritionGoals.id, goal.id)).run();
+    }
 
-    return pendingItems.length;
+    // 5. Chuyển lịch sử uống nước water_logs của khách sang targetUserId (đổi khóa chính sang targetUserId)
+    const guestWaters = tx
+      .select()
+      .from(schema.waterLogs)
+      .where(eq(schema.waterLogs.userId, GUEST_USER_ID)).all();
+
+    const guestWaterPrefix = `water_${GUEST_USER_ID}_`;
+    for (const w of guestWaters) {
+      const newWaterId = w.id.startsWith(guestWaterPrefix)
+        ? `water_${targetUserId}_${w.id.slice(guestWaterPrefix.length)}`
+        : `water_${targetUserId}_${w.id}`;
+
+      tx
+        .insert(schema.waterLogs)
+        .values({
+          ...w,
+          id: newWaterId,
+          userId: targetUserId,
+          synced: 0,
+        })
+        .onConflictDoNothing().run();
+      tx.delete(schema.waterLogs).where(eq(schema.waterLogs.id, w.id)).run();
+    }
+
+      return movedMeals.changes;
+    });
   }
 }

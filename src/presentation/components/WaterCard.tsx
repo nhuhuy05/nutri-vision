@@ -2,39 +2,47 @@ import React, { useEffect, useMemo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme, AppColors } from '../theme';
-import { useWaterStore, useGoalStore, useAuthStore, useUIStore } from '../store';
+import { useWaterStore, useGoalStore, useAuthStore } from '../store';
 import { GUEST_USER_ID } from '../../domain/constants/defaultGoals';
 import { notify } from '../utils/notify';
 
-export function WaterCard() {
+export function WaterCard({ date }: { date: string }) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const { user } = useAuthStore();
   const { goals } = useGoalStore();
-  const { selectedDate } = useUIStore();
-  const { todayWaterMl, loadWater, addWater, resetWater } = useWaterStore();
+  const { todayWaterMl: loadedWater, activeKey, loadWater, addWater, resetWater } = useWaterStore();
+  const currentUserId = user?.id || GUEST_USER_ID;
+  const todayWaterMl = activeKey === `${currentUserId}:${date}` ? loadedWater : 0;
 
   const targetWater = goals.waterMl && goals.waterMl > 0 ? goals.waterMl : 2000;
   const percentage = Math.min(100, Math.round((todayWaterMl / targetWater) * 100));
-  const currentUserId = user?.id || GUEST_USER_ID;
 
   useEffect(() => {
-    void loadWater(currentUserId, selectedDate);
-  }, [currentUserId, selectedDate, loadWater]);
+    void loadWater(currentUserId, date);
+  }, [currentUserId, date, loadWater]);
 
-  const handleAddWater = (amount: number) => {
-    void addWater(currentUserId, selectedDate, amount);
-    notify.toast(`Đã uống thêm ${amount}ml nước 💧`);
+  const handleAddWater = async (amount: number) => {
+    try {
+      await addWater(currentUserId, date, amount);
+      notify.toast(`Đã uống thêm ${amount} ml nước`);
+    } catch {
+      notify.error('Lỗi', 'Không thể ghi lượng nước lúc này.');
+    }
   };
 
   const handleReset = () => {
     notify.confirm(
       'Đặt lại lượng nước',
       'Bạn có chắc chắn muốn đặt lại lượng nước uống hôm nay về 0ml?',
-      () => {
-        void resetWater(currentUserId, selectedDate);
-        notify.toast('Đã đặt lại lượng nước');
+      async () => {
+        try {
+          await resetWater(currentUserId, date);
+          notify.toast('Đã đặt lại lượng nước');
+        } catch {
+          notify.error('Lỗi', 'Không thể đặt lại lượng nước lúc này.');
+        }
       },
       undefined,
       'Đặt lại',

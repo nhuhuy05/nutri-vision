@@ -12,22 +12,40 @@ export class SyncPendingMealLogsUseCase {
     private networkInfo: INetworkInfo
   ) {}
 
-  async execute(): Promise<Result<SyncStats, Failure>> {
+  async execute(userId?: string): Promise<Result<SyncStats, Failure>> {
+    if (!userId || userId === GUEST_USER_ID) return ok({ syncedCount: 0, pendingCount: 0 });
     const isOnline = await this.networkInfo.isConnected();
     if (!isOnline) {
       return fail(new NetworkFailure('Không có kết nối mạng'));
     }
 
-    const pendingResult = await this.mealLogRepo.getPendingSyncLogs();
+    const userDataSyncRes = await this.syncRepo.syncPendingUserData(userId);
+    const pendingResult = await this.mealLogRepo.getPendingSyncLogs(userId);
     if (!pendingResult.success) {
       return fail(pendingResult.error);
     }
 
-    const pending = pendingResult.data.filter((item) => item.userId !== GUEST_USER_ID);
-    if (pending.length === 0) {
-      return ok({ syncedCount: 0, pendingCount: pendingResult.data.length });
+    let totalSynced = userDataSyncRes.success ? userDataSyncRes.data.syncedCount : 0;
+    const pendingMeals = pendingResult.data;
+
+    if (pendingMeals.length > 0) {
+      const mealSyncRes = await this.syncRepo.syncPendingMealLogs(pendingMeals, userId);
+      if (!mealSyncRes.success) {
+        return fail(mealSyncRes.error);
+      }
+      totalSynced += mealSyncRes.data.syncedCount;
     }
 
-    return this.syncRepo.syncPendingMealLogs(pending);
+    if (!userDataSyncRes.success) {
+      return fail(userDataSyncRes.error);
+    }
+
+    const countRes = await this.syncRepo.getPendingCount(userId);
+    const remainingPending = countRes.success ? countRes.data : userDataSyncRes.data.pendingCount;
+
+    return ok({
+      syncedCount: totalSynced,
+      pendingCount: remainingPending,
+    });
   }
 }

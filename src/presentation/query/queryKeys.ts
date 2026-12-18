@@ -6,17 +6,17 @@ export const queryKeys = {
   },
   mealLogs: {
     all: ['mealLogs'] as const,
-    byDate: (date: string) => ['mealLogs', 'byDate', date] as const,
+    byDate: (date: string, userId: string) => ['mealLogs', userId, 'byDate', date] as const,
   },
   summary: {
     byDate: (userId: string, date: string) => ['summary', userId, date] as const,
   },
   report: {
-    weekly: (referenceDate: string) =>
-      ['report', 'weekly', referenceDate] as const,
+    weekly: (referenceDate: string, userId: string) =>
+      ['report', 'weekly', userId, referenceDate] as const,
 
-    period: (referenceDate: string, period: string) =>
-      ['report', period, referenceDate] as const,
+    period: (referenceDate: string, period: string, userId: string) =>
+      ['report', period, userId, referenceDate] as const,
   },
   goals: {
     user: (userId: string) => ['goals', userId] as const,

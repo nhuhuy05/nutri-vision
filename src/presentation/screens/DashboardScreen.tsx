@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
@@ -7,28 +7,51 @@ import {
   TouchableOpacity,
   RefreshControl,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../theme/colors';
-import { useGoalStore, useAuthStore, useUIStore } from '../store';
+import { useGoalStore, useAuthStore } from '../store';
 import { useDiary } from '../hooks/useDiary';
 import { useSync } from '../hooks/useSync';
 import { MacroBar, OfflineBanner, CalorieRing, WaterCard } from '../components';
+import { RecommendedMealsCard } from '../components/RecommendedMealsCard';
+import { useFoodRecommendations } from '../hooks/useFoodRecommendations';
+import { getCurrentMealType } from '../../domain/entities/MealType';
+import { getTodayLocalString } from '../store/uiStore';
 
 export function DashboardScreen() {
   const insets = useSafeAreaInsets();
   const { colors } = useAppTheme();
   const { user } = useAuthStore();
-  const { selectedDate } = useUIStore();
-  const { logs, isLoading, refetch } = useDiary(selectedDate);
   const { syncNow } = useSync();
   const { goals } = useGoalStore();
+  const [mealType, setMealType] = useState(getCurrentMealType);
+  const [today, setToday] = useState(getTodayLocalString);
+  useFocusEffect(useCallback(() => {
+    function refreshMealTime() {
+      setToday(getTodayLocalString());
+      setMealType(getCurrentMealType());
+    }
+    refreshMealTime();
+    const timer = setInterval(refreshMealTime, 60_000);
+    return () => clearInterval(timer);
+  }, []));
+  const { logs, isLoading, refetch, error } = useDiary(today);
 
   const totalCalories = logs.reduce((sum, item) => sum + item.calories, 0);
   const totalProtein = logs.reduce((sum, item) => sum + item.protein, 0);
   const totalCarbs = logs.reduce((sum, item) => sum + item.carbs, 0);
   const totalFat = logs.reduce((sum, item) => sum + item.fat, 0);
+  const recommendations = useFoodRecommendations('next', {
+    profile: user ?? undefined,
+    goals,
+    targetMealType: mealType,
+    consumedCalories: totalCalories,
+    consumedProtein: totalProtein,
+    consumedCarbs: totalCarbs,
+    consumedFat: totalFat,
+  }, !isLoading && !error);
 
   const remainingCalories = Math.max(0, goals.calories - totalCalories);
 
@@ -134,7 +157,25 @@ export function DashboardScreen() {
       </View>
 
       {/* Water Tracker Widget */}
-      <WaterCard />
+      <WaterCard date={today} />
+
+      <View style={styles.recommendations}>
+        <RecommendedMealsCard
+          meals={recommendations.data ?? []}
+          mealType={mealType}
+          isLoading={isLoading || recommendations.isFetching}
+          hasError={Boolean(error) || recommendations.isError}
+          onSelect={(meal) => router.push({
+            pathname: '/modal/food-review',
+            params: {
+              foodId: meal.food.id,
+              suggestedGrams: String(meal.recommendedGrams),
+              defaultMealType: meal.mealType,
+              date: today,
+            },
+          })}
+        />
+      </View>
 
       {/* Quick Action Shortcuts */}
       <Text style={[styles.sectionTitle, { color: colors.text }]}>Thao tác nhanh</Text>
@@ -219,6 +260,7 @@ export function DashboardScreen() {
 }
 
 const styles = StyleSheet.create({
+  recommendations: { marginHorizontal: 16, marginTop: 12 },
   container: {
     flex: 1,
   },

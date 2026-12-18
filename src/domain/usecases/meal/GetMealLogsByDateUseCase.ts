@@ -6,7 +6,7 @@ import { Failure } from '../../common/Failure';
 export class GetMealLogsByDateUseCase {
   constructor(private mealLogRepo: IMealLogRepository) {}
 
-  async execute(date: string): Promise<Result<MealLog[], Failure>> {
-    return this.mealLogRepo.getMealLogsByDate(date);
+  async execute(date: string, userId: string): Promise<Result<MealLog[], Failure>> {
+    return this.mealLogRepo.getMealLogsByDate(date, userId);
   }
 }

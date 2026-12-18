@@ -6,7 +6,7 @@ import { Failure } from '../../common/Failure';
 export class GetProfileUseCase {
   constructor(private profileRepo: IProfileRepository) {}
 
-  async execute(userId: string): Promise<Result<UserProfile, Failure>> {
+  async execute(userId: string): Promise<Result<UserProfile | null, Failure>> {
     return this.profileRepo.getProfile(userId);
   }
 }

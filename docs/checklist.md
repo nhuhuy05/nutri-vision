@@ -74,9 +74,10 @@ Mục tiêu: Thu thập thông tin thể trạng và áp dụng công thức y k
 - [x] **2.4. Thiết lập mục tiêu & Sở thích ăn uống (Bước 3):**
   - Mục tiêu: Giảm mỡ (Fat loss), Giữ cân (Maintenance), Tăng cơ (Muscle gain).
   - Cân nặng mục tiêu và chế độ ăn kiêng / dị ứng thực phẩm.
-- [/] **2.5. Tính toán tự động theo công thức khoa học Mifflin-St Jeor & Lưu mục tiêu (Bước 4):**
+- [x] **2.5. Tính toán tự động theo công thức Mifflin-St Jeor và lưu mục tiêu (Bước 4):**
   - [x] Tính tự động BMR, TDEE, Calorie mục tiêu hàng ngày và phân bổ Macronutrients (Protein, Carbs, Fat).
-  - [/] Đảm bảo cập nhật đồng bộ các chỉ số tính toán này vào cả `user_profiles` và `nutrition_goals` trong SQLite.
+  - [x] Lưu BMR và TDEE vào `user_profiles`, lưu mục tiêu calo, macro và nước vào `nutrition_goals`, rồi đồng bộ với Supabase.
+  - [x] Gợi ý ba bữa theo thông tin vừa nhập bằng mô hình xếp hạng chạy offline trên 28 món Việt.
   - File liên quan: [OnboardingScreen.tsx](file:///D:/Code/nutri-vision/src/presentation/screens/OnboardingScreen.tsx).
 
 ---
@@ -161,9 +162,9 @@ Mục tiêu: Giúp người dùng ghi lại món ăn khi không có ảnh chụp
 - [x] **6.2. Thanh tìm kiếm món ăn tức thì (Live Search):**
   - Lọc món ăn theo từ khóa nhập vào ô tìm kiếm.
   - File liên quan: [ManualEntryScreen.tsx](file:///D:/Code/nutri-vision/src/presentation/screens/ManualEntryScreen.tsx).
-- [/] **6.3. Tìm kiếm tiếng Việt không dấu (Accent-insensitive Search):**
+- [x] **6.3. Tìm kiếm tiếng Việt không dấu (Accent-insensitive Search):**
   - [x] CSDL SQLite đã có cột `name_normalized` (ví dụ: "pho bo tai nam").
-  - [/] Áp dụng hàm `normalizeVietnameseText()` khi tìm kiếm để người dùng gõ "pho bo" hay "phở bò" đều ra kết quả.
+  - [x] Áp dụng hàm `normalizeVietnameseText()` khi tìm kiếm để người dùng gõ "pho bo" hay "phở bò" đều ra kết quả.
 - [x] **6.4. Chọn món để chuyển sang màn hình Review:**
   - Bấm vào món trong danh sách kết quả để chuyển sang màn hình Review chỉnh khẩu phần.
 - [ ] **6.5. Tạo món ăn hoàn toàn mới (Custom Food Creator):**
@@ -189,8 +190,10 @@ Mục tiêu: Giúp người dùng nắm bắt nhanh tình trạng dinh dưỡng 
   - File liên quan: [OfflineBanner.tsx](file:///D:/Code/nutri-vision/src/presentation/components/OfflineBanner.tsx).
 - [x] **7.5. Nút thao tác nhanh (Quick Action Buttons):**
   - Nút bấm trực tiếp mở Camera quét món hoặc Tra cứu nhanh món ăn.
-- [/] **7.6. Widget Lượng nước uống trong ngày (Water Quick Tracker):**
+- [x] **7.6. Widget Lượng nước uống trong ngày (Water Quick Tracker):**
   - Hiển thị lượng nước đã uống hôm nay và nút bấm nhanh (+250ml, +500ml) trực tiếp tại trang chủ.
+- [x] **7.7. Gợi ý món phù hợp cho bữa tiếp theo**
+  - Xếp hạng món theo chế độ ăn, khung giờ, lượng calo và macro còn lại. Mở màn xác nhận với bữa ăn và khẩu phần gợi ý.
 
 ---
 
@@ -230,10 +233,11 @@ Mục tiêu: Dữ liệu luôn an toàn, không bao giờ mất khi mất mạng
 - [x] **9.4. Tự động đồng bộ khi mở lại ứng dụng (Foreground Sync):**
   - Lắng nghe sự kiện `AppState` khi người dùng quay lại app sẽ tự động kiểm tra mạng và sync ngầm.
   - File liên quan: [useSync.ts](file:///D:/Code/nutri-vision/src/presentation/hooks/useSync.ts).
-- [ ] **9.5. Đồng bộ kéo 2 chiều (Pull Sync từ Supabase về SQLite):**
-  - Khi người dùng đăng nhập tài khoản trên thiết bị mới, tự động kéo lịch sử bữa ăn từ Supabase về SQLite trên máy.
-- [ ] **9.6. Đồng bộ thao tác xóa (Soft Delete Sync):**
-  - Khi xóa bữa ăn trên máy, đánh dấu `deleted_at` và đồng bộ xóa tương ứng trên Supabase.
+- [x] **9.5. Đồng bộ hai chiều giữa SQLite và Supabase**
+  - Khôi phục hồ sơ, mục tiêu, nhật ký bữa ăn và lịch sử uống nước khi đăng nhập trên thiết bị mới.
+  - Các migration đồng bộ đã được kiểm tra trên PostgreSQL cục bộ. Cần áp dụng migration trên môi trường Supabase trước khi nghiệm thu đồng bộ trên thiết bị.
+- [x] **9.6. Đồng bộ thao tác xóa (Soft Delete Sync):**
+  - Đồng bộ `deleted_at` khi xóa bữa ăn hoặc đặt lại lượng nước đã ghi.
 
 ---
 
@@ -243,10 +247,11 @@ Mục tiêu: Mở rộng tính năng theo dõi toàn diện ngoài chế độ �
 
 - [x] **10.1. Cấu trúc CSDL sẵn sàng (Database Schema):**
   - Bảng `water_logs` và `weight_logs` đã có sẵn cả trong SQLite cục bộ lẫn trên Supabase.
-- [ ] **10.2. Tính năng Theo dõi Lượng nước uống (Water Tracker UI):**
+- [x] **10.2. Tính năng Theo dõi Lượng nước uống (Water Tracker UI):**
   - Mục tiêu nước hàng ngày (mặc định 2.000ml).
   - Nút bấm ghi nhanh (+250ml nước lọc, +500ml).
   - Thanh tiến độ nước uống trên Dashboard.
+  - Đồng bộ các lần thêm nước và đặt lại với Supabase.
 - [ ] **10.3. Tính năng Nhật ký Cân nặng (Weight Tracker UI):**
   - Ghi nhận cân nặng theo từng tuần/tháng.
   - So sánh với cân nặng khởi điểm và cân nặng mục tiêu đã cài đặt ở Onboarding.

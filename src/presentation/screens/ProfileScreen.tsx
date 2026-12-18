@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -11,7 +11,6 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,6 +19,7 @@ import { useAuthStore, useGoalStore } from '../store';
 import { useSync } from '../hooks/useSync';
 import { notify } from '../utils/notify';
 import { GUEST_USER_ID } from '../../domain/constants/defaultGoals';
+import { getAgeFromBirthYear, getBirthYearFromAge } from '../../domain/entities/UserProfile';
 
 type Gender = 'male' | 'female' | 'other';
 type ActivityLevel = 'sedentary' | 'light' | 'moderate' | 'very_active';
@@ -67,7 +67,7 @@ const GOAL_LABELS: Record<GoalType, string> = {
 export function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const { colors } = useAppTheme();
-  const { user, isAuthenticated, logout, updateUserProfile, isLoading: isAuthLoading } = useAuthStore();
+  const { user, isAuthenticated, logout, updateUserProfile, saveBodyMetrics, isLoading: isAuthLoading } = useAuthStore();
   const { goals, updateGoals } = useGoalStore();
   const { pendingCount, syncNow, isSyncing } = useSync();
 
@@ -76,7 +76,15 @@ export function ProfileScreen() {
   const [nameInput, setNameInput] = useState(user?.name || '');
 
   // Thể trạng & Chỉ số thể chất
-  const [bodyStats, setBodyStats] = useState<BodyStats>(DEFAULT_BODY_STATS);
+  const bodyStats = useMemo<BodyStats>(() => ({
+    gender: user?.gender ?? DEFAULT_BODY_STATS.gender,
+    age: getAgeFromBirthYear(user?.birthYear, DEFAULT_BODY_STATS.age),
+    heightCm: user?.heightCm ?? DEFAULT_BODY_STATS.heightCm,
+    weightKg: user?.weightKg ?? DEFAULT_BODY_STATS.weightKg,
+    targetWeightKg: user?.targetWeightKg ?? user?.weightKg ?? DEFAULT_BODY_STATS.targetWeightKg,
+    activityLevel: user?.activityLevel ?? DEFAULT_BODY_STATS.activityLevel,
+    goal: user?.goalType ?? DEFAULT_BODY_STATS.goal,
+  }), [user]);
   const [isBodyModalVisible, setIsBodyModalVisible] = useState(false);
 
   // Form edit body stats
@@ -91,25 +99,6 @@ export function ProfileScreen() {
   // Modal chỉnh sửa mục tiêu calo
   const [isGoalModalVisible, setIsGoalModalVisible] = useState(false);
   const [caloriesInput, setCaloriesInput] = useState(String(goals.calories));
-
-  // Load body stats từ storage
-  useEffect(() => {
-    async function loadStats() {
-      try {
-        const raw = await AsyncStorage.getItem('@nutrivision_user_body_stats');
-        if (raw) {
-          const parsed = JSON.parse(raw) as Partial<BodyStats>;
-          setBodyStats((prev) => ({
-            ...prev,
-            ...parsed,
-          }));
-        }
-      } catch (err) {
-        console.warn('Could not load body stats:', err);
-      }
-    }
-    void loadStats();
-  }, []);
 
   // Tính toán các chỉ số khoa học (BMI, BMR, TDEE)
   const metrics = useMemo(() => {
@@ -180,16 +169,20 @@ export function ProfileScreen() {
     setIsGoalModalVisible(true);
   };
 
-  const handleSaveGoals = () => {
+  const handleSaveGoals = async () => {
     const c = parseInt(caloriesInput, 10);
     if (isNaN(c) || c <= 0) {
       notify.warning('Lỗi định dạng', 'Vui lòng nhập lượng Calo hợp lệ.');
       return;
     }
 
-    updateGoals({ calories: c }, user?.id || GUEST_USER_ID);
-    setIsGoalModalVisible(false);
-    notify.toast('Đã cập nhật mục tiêu calo hàng ngày');
+    try {
+      await updateGoals({ calories: c }, user?.id || GUEST_USER_ID);
+      setIsGoalModalVisible(false);
+      notify.toast('Đã cập nhật mục tiêu calo hàng ngày');
+    } catch {
+      notify.error('Lỗi', 'Không thể lưu mục tiêu lúc này.');
+    }
   };
 
   const handleOpenBodyModal = () => {
@@ -224,8 +217,6 @@ export function ProfileScreen() {
       goal: editGoal,
     };
 
-    setBodyStats(nextStats);
-
     // Tính toán TDEE và mục tiêu Calo mới
     let bmr = 0;
     if (nextStats.gender === 'female') {
@@ -257,7 +248,6 @@ export function ProfileScreen() {
     const waterMl = Math.round(w * 35);
 
     try {
-      await AsyncStorage.setItem('@nutrivision_user_body_stats', JSON.stringify(nextStats));
       await updateGoals(
         {
           calories: targetCalories,
@@ -268,6 +258,18 @@ export function ProfileScreen() {
         },
         user?.id || GUEST_USER_ID
       );
+      const saved = await saveBodyMetrics({
+        gender: nextStats.gender,
+        birthYear: getBirthYearFromAge(nextStats.age),
+        heightCm: nextStats.heightCm,
+        weightKg: nextStats.weightKg,
+        targetWeightKg: nextStats.targetWeightKg,
+        activityLevel: nextStats.activityLevel,
+        goalType: nextStats.goal,
+        bmr: Math.round(bmr),
+        tdee,
+      });
+      if (!saved) throw new Error('Không thể lưu hồ sơ');
       setIsBodyModalVisible(false);
       notify.toast('Đã cập nhật chỉ số thể chất & mục tiêu TDEE! 🎉');
     } catch {

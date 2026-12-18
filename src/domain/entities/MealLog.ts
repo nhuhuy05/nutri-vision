@@ -8,6 +8,7 @@ export interface MealLog {
   foodId: string;
   foodName: string;
   portionMultiplier: number; // 1.0 = standard serving, 0.5 = half, 2.0 = double
+  weightGrams?: number;
   calories: number;
   protein: number;
   carbs: number;
@@ -15,5 +16,6 @@ export interface MealLog {
   photoUri?: string;
   createdAt: string;
   updatedAt?: string;
+  deletedAt?: string;
   synced: boolean;
 }

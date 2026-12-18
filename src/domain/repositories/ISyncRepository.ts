@@ -8,7 +8,8 @@ export interface SyncStats {
 }
 
 export interface ISyncRepository {
-  syncPendingMealLogs(pending: MealLog[]): Promise<Result<SyncStats, Failure>>;
+  syncPendingMealLogs(pending: MealLog[], userId: string): Promise<Result<SyncStats, Failure>>;
+  syncPendingUserData(userId: string): Promise<Result<SyncStats, Failure>>;
   pullRemoteChanges(userId: string): Promise<Result<MealLog[], Failure>>;
-  getPendingCount(): Promise<Result<number, Failure>>;
+  getPendingCount(userId?: string): Promise<Result<number, Failure>>;
 }

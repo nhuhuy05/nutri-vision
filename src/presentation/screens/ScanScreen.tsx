@@ -14,9 +14,17 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme, AppColors } from '../theme';
 import { RecognitionResult } from '../../domain/entities/RecognitionResult';
+import { MealType } from '../../domain/entities/MealType';
+import { GUEST_USER_ID } from '../../domain/constants/defaultGoals';
 import { NutritionCalculator } from '../../domain/services/NutritionCalculator';
 import { useRecognize } from '../hooks/useRecognize';
+import { useDiary } from '../hooks/useDiary';
+import { useDailySummary } from '../hooks/useDailySummary';
+import { useIngredientAnalysis } from '../hooks/useIngredientAnalysis';
+import { useAuthStore, useUIStore } from '../store';
 import { ScanOverlay } from '../components/ScanOverlay';
+import { IngredientBreakdownCard } from '../components/IngredientBreakdownCard';
+import { RecipeSuggestionList } from '../components/RecipeSuggestionList';
 import { networkInfo } from '../../di/container';
 import { notify } from '../utils/notify';
 
@@ -137,25 +145,15 @@ export function ScanScreen() {
 
         const pickerOptions: ImagePicker.ImagePickerOptions = {
           mediaTypes: ['images'],
-          quality: 0.8,
+          quality: 0.85,
           allowsEditing: true,
-          aspect: [4, 3],
+          aspect: [1, 1],
           base64: true,
         };
 
         const result = useCamera
-          ? await ImagePicker.launchCameraAsync({
-              mediaTypes: ['images'],
-              quality: 0.85,
-              allowsEditing: true,
-              aspect: [1, 1],
-            })
-          : await ImagePicker.launchImageLibraryAsync({
-              mediaTypes: ['images'],
-              quality: 0.85,
-              allowsEditing: true,
-              aspect: [1, 1],
-            });
+          ? await ImagePicker.launchCameraAsync(pickerOptions)
+          : await ImagePicker.launchImageLibraryAsync(pickerOptions);
 
         if (!result.canceled && result.assets && result.assets.length > 0) {
           const asset = result.assets[0];
@@ -163,7 +161,14 @@ export function ScanScreen() {
           resetQuick();
           resetVision();
           setSelectedImage(asset.uri);
-          await recognize(asset.uri);
+          setSelectedBase64(asset.base64 ?? null);
+          setSelectedMimeType(mimeType);
+          if (scanMode === 'vision' && asset.base64) {
+            await runVisionAnalysis(asset.base64, mimeType);
+          } else {
+            if (scanMode === 'vision') setScanMode('quick');
+            await recognize(asset.uri);
+          }
         }
       } catch (err) {
         console.error('Pick image error:', err);

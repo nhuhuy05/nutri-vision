@@ -12,7 +12,7 @@ export class GetDailySummaryUseCase {
   ) {}
 
   async execute(userId: string, date: string): Promise<Result<DailySummary, Failure>> {
-    const logsResult = await this.mealLogRepo.getMealLogsByDate(date);
+    const logsResult = await this.mealLogRepo.getMealLogsByDate(date, userId);
     if (!logsResult.success) {
       return fail(logsResult.error);
     }

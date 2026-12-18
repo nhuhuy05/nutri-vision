@@ -1,40 +1,50 @@
 import { supabase } from './supabaseClient';
-import { UserProfile } from '../../../domain/entities/UserProfile';
+import { RemoteUserProfileDTO } from '../../dto/remote';
+
+const PROFILE_COLUMNS = [
+  'id',
+  'is_guest',
+  'email',
+  'name',
+  'avatar_url',
+  'gender',
+  'bmr_basis',
+  'birth_year',
+  'height_cm',
+  'start_weight_kg',
+  'target_weight_kg',
+  'goal_type',
+  'activity_level',
+  'diet_preference',
+  'allergies_json',
+  'bmr',
+  'tdee',
+  'is_onboarding_completed',
+  'updated_at',
+].join(', ');
 
 export class ProfileRemoteDataSource {
-  async getProfile(userId: string): Promise<UserProfile> {
+  async fetchProfile(userId: string): Promise<RemoteUserProfileDTO | null> {
     const { data, error } = await supabase
       .from('user_profiles')
-      .select('id, email, name')
+      .select(PROFILE_COLUMNS)
       .eq('id', userId)
-      .single();
+      .maybeSingle();
 
     if (error) {
-      return {
-        id: userId,
-        email: 'user@example.com',
-        name: 'Người dùng NutriVision',
-      };
+      throw new Error(`Supabase Profile Fetch Error: ${error.message}`);
     }
 
-    return {
-      id: data.id,
-      email: data.email ?? 'user@example.com',
-      name: data.name ?? 'Người dùng NutriVision',
-    };
+    return (data as unknown as RemoteUserProfileDTO | null) ?? null;
   }
 
-  async updateProfile(profile: UserProfile): Promise<void> {
+  async upsertProfile(dto: RemoteUserProfileDTO): Promise<void> {
     const { error } = await supabase
       .from('user_profiles')
-      .update({
-        name: profile.name,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', profile.id);
+      .upsert(dto, { onConflict: 'id' });
 
     if (error) {
-      throw new Error(`Profile Update Error: ${error.message}`);
+      throw new Error(`Supabase Profile Upsert Error: ${error.message}`);
     }
   }
 }

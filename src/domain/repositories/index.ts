@@ -6,4 +6,6 @@ export * from './IProfileRepository';
 export * from './ISyncRepository';
 export * from './IFoodRecognitionRepository';
 export * from './IIngredientAnalysisRepository';
+export * from './IFoodRecommendationRepository';
+export * from './IWaterRepository';
 export * from './INetworkInfo';

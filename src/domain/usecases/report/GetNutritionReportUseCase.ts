@@ -12,9 +12,10 @@ export class GetNutritionReportUseCase {
 
   async execute(
     referenceDate: string,
-    period: ReportPeriod
+    period: ReportPeriod,
+    userId: string
   ): Promise<Result<NutritionReport, Failure>> {
-    const logs = await this.mealLogRepository.getAllMealLogs();
+    const logs = await this.mealLogRepository.getAllMealLogs(userId);
     if (!logs.success) return fail(logs.error);
     return ok(ReportAggregator.getNutritionReport(logs.data, referenceDate, period));
   }
