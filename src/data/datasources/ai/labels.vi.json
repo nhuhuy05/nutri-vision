@@ -1,17 +1,29 @@
 {
-  "0": "pho-bo",
-  "1": "pho-ga",
-  "2": "bun-bo-hue",
-  "3": "com-tam-suon-bi-cha",
-  "4": "banh-mi-thit",
-  "5": "bun-cha",
-  "6": "goi-cuon",
-  "7": "banh-xeo",
-  "8": "com-ga-hoi-an",
-  "9": "hu-tieu-nam-vang",
-  "10": "bun-rieu-cua",
-  "11": "mi-quang",
-  "12": "banh-cuon-nong",
-  "13": "ca-kho-to",
-  "14": "canh-chua-ca-loc"
+  "modelVersion": "0.1.0-pending",
+  "labelsVersion": "1.0.0",
+  "preprocessing": {
+    "inputShape": [1, 224, 224, 3],
+    "dtype": "float32",
+    "colorSpace": "RGB",
+    "range": [0, 255],
+    "includePreprocessing": true,
+    "resizeMode": "center_crop_1_1_then_resize",
+    "outputActivation": "softmax"
+  },
+  "classes": [
+    { "index": 0, "id": "pho-bo", "name": "Phở bò tái nạm" },
+    { "index": 1, "id": "pho-ga", "name": "Phở gà ta" },
+    { "index": 2, "id": "bun-bo-hue", "name": "Bún bò Huế" },
+    { "index": 3, "id": "com-tam-suon-bi-cha", "name": "Cơm tấm sườn bì chả" },
+    { "index": 4, "id": "banh-mi-thit", "name": "Bánh mì thịt pate chả" },
+    { "index": 5, "id": "banh-mi-op-la", "name": "Bánh mì ốp la (2 trứng)" },
+    { "index": 6, "id": "bun-cha", "name": "Bún chả Hà Nội" },
+    { "index": 7, "id": "goi-cuon", "name": "Gỏi cuốn tôm thịt (2 cuốn)" },
+    { "index": 8, "id": "cha-gio", "name": "Chả giò / Nem rán (3 cuốn)" },
+    { "index": 9, "id": "com-ga-xoi-mo", "name": "Cơm gà xối mỡ" },
+    { "index": 10, "id": "canh-chua-ca", "name": "Canh chua cá lóc" },
+    { "index": 11, "id": "thit-kho-tau", "name": "Thịt kho tàu nước dừa" },
+    { "index": 12, "id": "bo-kho", "name": "Bò kho bánh mì / hủ tiếu" },
+    { "index": 13, "id": "ca-phe-sua-da", "name": "Cà phê sữa đá" }
+  ]
 }

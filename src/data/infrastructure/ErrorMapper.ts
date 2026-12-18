@@ -76,7 +76,10 @@ export class ErrorMapper {
       if (msg.includes('sqlite') || msg.includes('database') || msg.includes('db')) {
         return new CacheFailure('Lỗi lưu trữ dữ liệu cục bộ.');
       }
-      return new ServerFailure(this.formatAuthErrorMessage(error.message));
+      if (/[\u00C0-\u1EF9]/.test(error.message)) {
+        return new ServerFailure(error.message);
+      }
+      return new ServerFailure(fallbackMessage);
     }
 
     return new UnknownFailure(typeof error === 'string' ? error : fallbackMessage);

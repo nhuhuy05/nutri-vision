@@ -56,6 +56,7 @@ export class FoodRecognitionRepositoryImpl implements IFoodRecognitionRepository
           food: foodEntity,
           confidence: pred.confidence,
           suggestedPortion: portionMultiplier > 0 ? portionMultiplier : 1.0,
+          engineUsed: pred.engineUsed,
         });
       }
 

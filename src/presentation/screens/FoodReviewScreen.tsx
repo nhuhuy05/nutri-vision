@@ -44,15 +44,21 @@ export function FoodReviewScreen() {
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
+    const clampGrams = (raw: number, fallback: number): number => {
+      const safeFallback = Math.min(Math.max(Math.round(fallback || 100), 10), 1500);
+      if (!Number.isFinite(raw) || raw <= 0) {
+        return safeFallback;
+      }
+      return Math.min(Math.max(Math.round(raw), 10), 1500);
+    };
+
     async function fetchFood() {
       if (params.foodJson) {
         try {
           const parsed = JSON.parse(params.foodJson) as FoodItem;
           setFood(parsed);
-          const initialGrams = params.suggestedGrams
-            ? Number(params.suggestedGrams)
-            : parsed.servingWeightGrams || 100;
-          setCurrentGrams(initialGrams);
+          const rawGrams = params.suggestedGrams ? Number(params.suggestedGrams) : NaN;
+          setCurrentGrams(clampGrams(rawGrams, parsed.servingWeightGrams || 100));
           return;
         } catch {
           // Fall back to foodId lookup
@@ -63,10 +69,8 @@ export function FoodReviewScreen() {
         const result = await getFoodByIdUseCase.execute(params.foodId);
         if (result.success && result.data) {
           setFood(result.data);
-          const initialGrams = params.suggestedGrams
-            ? Number(params.suggestedGrams)
-            : result.data.servingWeightGrams || 100;
-          setCurrentGrams(initialGrams);
+          const rawGrams = params.suggestedGrams ? Number(params.suggestedGrams) : NaN;
+          setCurrentGrams(clampGrams(rawGrams, result.data.servingWeightGrams || 100));
           return;
         }
       }
@@ -74,7 +78,7 @@ export function FoodReviewScreen() {
       const defaultResult = await getFoodByIdUseCase.execute('pho-bo');
       if (defaultResult.success && defaultResult.data) {
         setFood(defaultResult.data);
-        setCurrentGrams(defaultResult.data.servingWeightGrams || 100);
+        setCurrentGrams(clampGrams(defaultResult.data.servingWeightGrams || 100, 100));
       }
     }
     fetchFood();
