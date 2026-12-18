@@ -15,58 +15,42 @@ NutriVision kết hợp 2 động cơ AI hoạt động thông qua bộ điều 
                                 ▼
                      RecognitionStrategy.ts
                      /                    \
-              [Có Internet]          [Mất mạng / Lỗi API]
-                   │                            │
-                   ▼                            ▼
-         GeminiVisionEngine.ts           TFLiteEngine.ts
-       (Google Gemini 1.5 Flash)    (On-Device TensorFlow Lite)
+      [Hybrid & Có mạng]        [offline_only / Mất mạng / Lỗi API]
+               │                                 │
+               ▼                                 ▼
+     GeminiVisionEngine.ts                TFLiteEngine.ts
+   (Google Gemini 2.5 Flash)         (On-Device TensorFlow Lite)
 ```
 
 1. **`GeminiVisionEngine.ts` (Cloud Vision)**:
-   - Sử dụng mô hình đa phương thức **Gemini 3.5 Flash** qua Google AI Studio.
-   - Nhận diện cực kỳ chính xác các món ăn Việt Nam, bóc tách nguyên liệu và ước lượng số gam thực tế.
-   - Trả về Structured JSON.
+   - Sử dụng mô hình đa phương thức **Gemini 2.5 Flash** qua Google AI Studio.
+   - Nhận diện món ăn Việt Nam, bóc tách nguyên liệu và ước lượng số gam thực tế.
+   - Hỗ trợ chế độ `EXPO_PUBLIC_AI_MODE=offline_only` trong `.env` để tắt hoàn toàn đường Cloud khi kiểm thử offline.
 
 2. **`TFLiteEngine.ts` (On-Device Local AI)**:
    - Chạy hoàn toàn trên thiết bị (Offline 100%).
-   - Cung cấp Top-3 ứng viên từ ảnh chụp khi người dùng không có kết nối mạng.
+   - Cung cấp Top-K ứng viên từ ảnh chụp theo danh mục 14 món chuẩn trong `labels.vi.json` (khớp 1-1 với `vietnameseFoods.ts`).
 
 ---
 
-## 2. Hướng dẫn tích hợp Model TFLite thật (Dành cho Developer tiếp theo)
+## 2. Chuẩn tiền xử lý & Tích hợp Model TFLite (Keras MobileNetV3Large)
 
-Khi bạn muốn thay thế bộ khung mô phỏng của `TFLiteEngine.ts` bằng model đã huấn luyện:
+> **Cảnh báo tránh sai âm thầm:** Keras `MobileNetV3Large` mặc định (`include_preprocessing=True`) **đã nhúng sẵn lớp `Rescaling` (`x / 127.5 - 1.0`)** bên trong model. **TUYỆT ĐỐI KHÔNG** chia pixel cho `255` hay đưa về `[-1, 1]` ở phía TypeScript, nếu không ảnh sẽ bị chuẩn hóa 2 lần (double normalization).
 
-### Bước 1: Huấn luyện model
-- **Kiến trúc đề xuất**: `MobileNetV2` hoặc `MobileNetV3-Small`.
-- **Kích thước đầu vào (Input)**: `[1, 224, 224, 3]` (RGB, giá trị pixel chuẩn hóa `[0, 1]` hoặc `[-1, 1]`).
-- **Đầu ra (Output)**: Mảng xác suất Softmax `[1, num_classes]`.
-- **Lưu ý**: Áp dụng Post-training Quantization (int8) để kích thước file model tối ưu dưới **5MB**.
+### Hợp đồng Input / Output bắt buộc
+- **Kiến trúc**: `tf.keras.applications.MobileNetV3Large(input_shape=(224, 224, 3), include_top=False, include_preprocessing=True)` + `Dense(14, activation='softmax')`.
+- **Quantization**: `optimizations=[tf.lite.Optimize.DEFAULT]` + `supported_types=[tf.float16]` (nén trọng số sang float16; **giữ nguyên input/output là `float32`**).
+- **Input tensor**: `[1, 224, 224, 3]`, `float32` (`Float32Array`, đúng `602.112` bytes), kênh màu **`RGB`**, dải giá trị **`[0, 255]`**, tiền xử lý **center-crop `1:1`** trước khi resize bilinear `224×224`.
+- **Output tensor**: `[1, 14]`, `float32` (xác suất Softmax).
 
-### Bước 2: Đặt file vào dự án
-- Copy file `.tflite` vào thư mục:  
-  `assets/models/food_classifier.tflite`
-- Đồng bộ danh mục nhãn tương ứng vào:  
-  `src/data/datasources/ai/labels.vi.json`
-
-### Bước 3: Cài đặt thư viện Native Bridge
-Chạy lệnh trong terminal:
-```bash
-npx expo install react-native-fast-tflite
-```
-
-### Bước 4: Mở file `src/data/datasources/ai/engines/TFLiteEngine.ts`
-Bỏ comment và gọi model native:
-```ts
-import { loadTensorflowModel } from 'react-native-fast-tflite';
-
-// 1. Nạp model
-const model = await loadTensorflowModel(require('../../../../../assets/models/food_classifier.tflite'));
-
-// 2. Chạy inference
-const output = await model.run([inputTensor]);
-
-// 3. Lấy Top-K xác suất cao nhất map với labels.vi.json
-```
-*(Chi tiết đã được đánh dấu sẵn bằng các thẻ `// TODO:` bên trong code của `TFLiteEngine.ts`)*.
-
+### Quy trình tích hợp Native (Đợt 2)
+1. Chạy `scripts/ml/train_vn_food_classifier.py` trên Google Colab để tạo `food_classifier.tflite` và kiểm chứng với `tf.lite.Interpreter`.
+2. Copy file vào `assets/models/food_classifier.tflite`, thêm `config.resolver.assetExts.push('tflite')` vào `metro.config.js`.
+3. Cài thư viện:
+   ```bash
+   npx expo install react-native-fast-tflite react-native-nitro-modules expo-image-manipulator expo-asset jpeg-js buffer
+   ```
+4. Trong `TFLiteEngine.ts`:
+   - Dùng lazy `require('react-native-fast-tflite')` (tránh crash khi khởi động trên môi trường không hỗ trợ Nitro).
+   - Nạp asset qua `Asset.fromModule(require('../../../../../assets/models/food_classifier.tflite')).downloadAsync()` rồi truyền `{ url: asset.localUri! }` với CPU delegate `[]` (tránh lỗi `MalformedURLException` trên Android release APK).
+   - Validate `model.inputs[0]` / `model.outputs[0]`, kiểm tra `byteLength === 602112` trước `model.run([safeBuffer])`, tuần tự hóa `run()` và copy ngay `new Float32Array(outputs[0])`.

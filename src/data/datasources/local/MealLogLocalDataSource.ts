@@ -29,7 +29,6 @@ export class MealLogLocalDataSource {
     const mealId = `meal_${data.id}`;
     const syncedNum = data.synced ? 1 : 0;
     const multiplier = data.portionMultiplier > 0 ? data.portionMultiplier : 1;
-    const weightGrams = Math.max(Math.round(multiplier * 100), 1);
 
     // 1. Đảm bảo user_profiles tồn tại trước khi ghi khóa ngoại
     await db
@@ -45,6 +44,8 @@ export class MealLogLocalDataSource {
 
     // 2. Kiểm tra food_id có nằm trong bảng foods hay không để tránh lỗi Foreign Key
     let validFoodId: string | null = null;
+    let baseGrams = 100;
+    let servingLabel = '1 khẩu phần';
     if (data.foodId) {
       const existingFood = await db
         .select({ id: schema.foods.id })
@@ -53,8 +54,28 @@ export class MealLogLocalDataSource {
         .limit(1);
       if (existingFood.length > 0) {
         validFoodId = existingFood[0].id;
+        const defaultServing = await db
+          .select({
+            grams: schema.foodServings.grams,
+            label: schema.foodServings.label,
+          })
+          .from(schema.foodServings)
+          .where(
+            and(
+              eq(schema.foodServings.foodId, validFoodId),
+              eq(schema.foodServings.isDefault, 1),
+              isNull(schema.foodServings.deletedAt)
+            )
+          )
+          .limit(1);
+        if (defaultServing.length > 0) {
+          baseGrams = defaultServing[0].grams > 0 ? defaultServing[0].grams : 100;
+          servingLabel = defaultServing[0].label || servingLabel;
+        }
       }
     }
+
+    const weightGrams = Math.max(Math.round(multiplier * baseGrams), 1);
 
     // 3. Upsert bảng bữa ăn (meals)
     await db
@@ -92,7 +113,7 @@ export class MealLogLocalDataSource {
         userId,
         foodId: validFoodId,
         foodName: data.foodName,
-        servingLabel: '1 khẩu phần',
+        servingLabel,
         servingQty: multiplier,
         weightGrams,
         calories: data.calories,
@@ -112,6 +133,7 @@ export class MealLogLocalDataSource {
         set: {
           foodId: validFoodId,
           foodName: data.foodName,
+          servingLabel,
           servingQty: multiplier,
           weightGrams,
           calories: data.calories,

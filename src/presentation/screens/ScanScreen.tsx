@@ -14,20 +14,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme, AppColors } from '../theme';
 import { RecognitionResult } from '../../domain/entities/RecognitionResult';
-import { MealType } from '../../domain/entities/MealType';
-import { GUEST_USER_ID } from '../../domain/constants/defaultGoals';
-import {
-  useRecognize,
-  useIngredientAnalysis,
-  useDailySummary,
-  useDiary,
-} from '../hooks';
-import {
-  ScanOverlay,
-  IngredientBreakdownCard,
-  RecipeSuggestionList,
-} from '../components';
-import { useAuthStore, useUIStore } from '../store';
+import { NutritionCalculator } from '../../domain/services/NutritionCalculator';
+import { useRecognize } from '../hooks/useRecognize';
+import { ScanOverlay } from '../components/ScanOverlay';
 import { networkInfo } from '../../di/container';
 import { notify } from '../utils/notify';
 
@@ -155,8 +144,18 @@ export function ScanScreen() {
         };
 
         const result = useCamera
-          ? await ImagePicker.launchCameraAsync(pickerOptions)
-          : await ImagePicker.launchImageLibraryAsync(pickerOptions);
+          ? await ImagePicker.launchCameraAsync({
+              mediaTypes: ['images'],
+              quality: 0.85,
+              allowsEditing: true,
+              aspect: [1, 1],
+            })
+          : await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ['images'],
+              quality: 0.85,
+              allowsEditing: true,
+              aspect: [1, 1],
+            });
 
         if (!result.canceled && result.assets && result.assets.length > 0) {
           const asset = result.assets[0];
@@ -164,24 +163,7 @@ export function ScanScreen() {
           resetQuick();
           resetVision();
           setSelectedImage(asset.uri);
-          setSelectedBase64(asset.base64 ?? null);
-          setSelectedMimeType(mimeType);
-
-          if (scanMode === 'vision') {
-            if (asset.base64) {
-              await runVisionAnalysis(asset.base64, mimeType);
-            } else {
-              notify.error(
-                'Lỗi đọc ảnh',
-                'Không lấy được dữ liệu ảnh để gửi AI phân tích. Vui lòng thử lại.'
-              );
-            }
-          } else {
-            const imagePayload = asset.base64
-              ? `data:${mimeType};base64,${asset.base64}`
-              : asset.uri;
-            await recognize(imagePayload);
-          }
+          await recognize(asset.uri);
         }
       } catch (err) {
         console.error('Pick image error:', err);
@@ -254,12 +236,16 @@ export function ScanScreen() {
 
   const handleSelectDish = useCallback(
     (candidate: RecognitionResult) => {
+      const scaledGrams = Math.max(
+        Math.round((candidate.food.servingWeightGrams || 100) * (candidate.suggestedPortion || 1)),
+        1
+      );
       router.push({
         pathname: '/modal/food-review',
         params: {
           foodId: candidate.food.id,
           photoUri: selectedImage || undefined,
-          suggestedGrams: String(candidate.food.servingWeightGrams || 100),
+          suggestedGrams: String(scaledGrams),
           foodJson: JSON.stringify(candidate.food),
         },
       });
@@ -275,6 +261,19 @@ export function ScanScreen() {
   const activeError = scanMode === 'vision' ? visionError : quickError;
   const bestCandidate = candidates.length > 0 ? candidates[0] : null;
   const alternativeCandidates = candidates.length > 1 ? candidates.slice(1) : [];
+  const isOfflineForced = process.env.EXPO_PUBLIC_AI_MODE?.trim() === 'offline_only';
+  const isCloudActive = bestCandidate
+    ? bestCandidate.engineUsed === 'gemini_cloud'
+    : !isOfflineForced && isOnline;
+  const bestScaledGrams = bestCandidate
+    ? Math.max(
+        Math.round((bestCandidate.food.servingWeightGrams || 100) * (bestCandidate.suggestedPortion || 1)),
+        1
+      )
+    : 0;
+  const bestMacros = bestCandidate
+    ? NutritionCalculator.calculateFromFood(bestCandidate.food, bestCandidate.suggestedPortion || 1)
+    : null;
 
   return (
     <ScrollView
@@ -298,11 +297,11 @@ export function ScanScreen() {
           <View
             style={[
               styles.engineDot,
-              { backgroundColor: isOnline ? colors.neonMint : colors.offline },
+              { backgroundColor: isCloudActive ? colors.neonMint : colors.offline },
             ]}
           />
           <Text style={styles.engineText}>
-            {isOnline ? 'AI Cloud' : 'AI Offline'}
+            {isCloudActive ? 'AI Cloud' : 'AI Offline'}
           </Text>
         </View>
       </View>
@@ -531,8 +530,7 @@ export function ScanScreen() {
                   <Text style={styles.dishName}>{bestCandidate.food.name}</Text>
                   <Text style={styles.dishMeta}>
                     {bestCandidate.food.category} • Khẩu phần:{' '}
-                    {bestCandidate.food.servingWeightGrams}g /{' '}
-                    {bestCandidate.food.servingUnit}
+                    {bestScaledGrams}g / {bestCandidate.food.servingUnit}
                   </Text>
                 </View>
 
@@ -548,7 +546,7 @@ export function ScanScreen() {
                 <View style={styles.macroItem}>
                   <Text style={styles.macroEmoji}>🔥</Text>
                   <Text style={styles.macroValue}>
-                    {bestCandidate.food.calories}
+                    {bestMacros?.calories ?? bestCandidate.food.calories}
                   </Text>
                   <Text style={styles.macroLabel}>kcal</Text>
                 </View>
@@ -558,7 +556,7 @@ export function ScanScreen() {
                 <View style={styles.macroItem}>
                   <Text style={styles.macroEmoji}>🥩</Text>
                   <Text style={styles.macroValue}>
-                    {bestCandidate.food.protein}g
+                    {bestMacros?.protein ?? bestCandidate.food.protein}g
                   </Text>
                   <Text style={styles.macroLabel}>đạm</Text>
                 </View>
@@ -568,7 +566,7 @@ export function ScanScreen() {
                 <View style={styles.macroItem}>
                   <Text style={styles.macroEmoji}>🍚</Text>
                   <Text style={styles.macroValue}>
-                    {bestCandidate.food.carbs}g
+                    {bestMacros?.carbs ?? bestCandidate.food.carbs}g
                   </Text>
                   <Text style={styles.macroLabel}>tinh bột</Text>
                 </View>
@@ -578,7 +576,7 @@ export function ScanScreen() {
                 <View style={styles.macroItem}>
                   <Text style={styles.macroEmoji}>🥑</Text>
                   <Text style={styles.macroValue}>
-                    {bestCandidate.food.fat}g
+                    {bestMacros?.fat ?? bestCandidate.food.fat}g
                   </Text>
                   <Text style={styles.macroLabel}>chất béo</Text>
                 </View>
@@ -597,7 +595,12 @@ export function ScanScreen() {
                 Các gợi ý tương tự khác:
               </Text>
 
-              {alternativeCandidates.map((candidate) => (
+              {alternativeCandidates.map((candidate) => {
+                const altMacros = NutritionCalculator.calculateFromFood(
+                  candidate.food,
+                  candidate.suggestedPortion || 1
+                );
+                return (
                 <TouchableOpacity
                   key={candidate.food.id}
                   style={styles.altCard}
@@ -607,7 +610,7 @@ export function ScanScreen() {
                   <View style={styles.altLeft}>
                     <Text style={styles.altName}>{candidate.food.name}</Text>
                     <Text style={styles.altMeta}>
-                      {candidate.food.category} • {candidate.food.calories} kcal •{' '}
+                      {candidate.food.category} • {altMacros.calories} kcal •{' '}
                       {candidate.food.servingUnit}
                     </Text>
                   </View>
@@ -625,7 +628,8 @@ export function ScanScreen() {
                     />
                   </View>
                 </TouchableOpacity>
-              ))}
+                );
+              })}
             </View>
           )}
 

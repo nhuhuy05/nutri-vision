@@ -39,7 +39,7 @@ export class GeminiVisionEngine implements IFoodClassifierEngine {
       );
     }
 
-    const base64Image = await this.preprocessor.toBase64(imageUri);
+    const { base64: base64Image, mimeType } = await this.preprocessor.toBase64WithMime(imageUri);
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}`;
 
     const promptText = `
@@ -79,7 +79,7 @@ Yêu cầu xuất ra JSON duy nhất theo schema:
             { text: promptText },
             {
               inline_data: {
-                mime_type: 'image/jpeg',
+                mime_type: mimeType,
                 data: base64Image,
               },
             },
@@ -123,10 +123,11 @@ Yêu cầu xuất ra JSON duy nhất theo schema:
     const predictions: AiPrediction[] = [];
 
     // 1. Ứng viên chính (Primary Candidate)
+    const rawConfidence = Number.isFinite(parsed.confidence) ? parsed.confidence : 0;
     predictions.push({
       foodId: parsed.foodId,
       foodName: parsed.foodName,
-      confidence: Math.min(Math.max(parsed.confidence, 0.5), 0.99),
+      confidence: Math.min(Math.max(rawConfidence, 0.0), 0.99),
       suggestedGrams: parsed.suggestedGrams ?? 100,
       servingUnit: parsed.servingUnit ?? 'khẩu phần',
       ingredients: parsed.ingredients ?? [],
