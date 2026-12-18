@@ -5,4 +5,5 @@ export * from './IAuthRepository';
 export * from './IProfileRepository';
 export * from './ISyncRepository';
 export * from './IFoodRecognitionRepository';
+export * from './IIngredientAnalysisRepository';
 export * from './INetworkInfo';
