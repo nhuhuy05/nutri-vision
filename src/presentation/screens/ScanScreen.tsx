@@ -14,9 +14,21 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme, AppColors } from '../theme';
 import { RecognitionResult } from '../../domain/entities/RecognitionResult';
+import { MealType } from '../../domain/entities/MealType';
+import { GUEST_USER_ID } from '../../domain/constants/defaultGoals';
 import { NutritionCalculator } from '../../domain/services/NutritionCalculator';
-import { useRecognize } from '../hooks/useRecognize';
-import { ScanOverlay } from '../components/ScanOverlay';
+import {
+  useRecognize,
+  useIngredientAnalysis,
+  useDailySummary,
+  useDiary,
+} from '../hooks';
+import {
+  ScanOverlay,
+  IngredientBreakdownCard,
+  RecipeSuggestionList,
+} from '../components';
+import { useAuthStore, useUIStore } from '../store';
 import { networkInfo } from '../../di/container';
 import { notify } from '../utils/notify';
 
@@ -27,7 +39,8 @@ export function ScanScreen() {
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
-  const [scanMode, setScanMode] = useState<ScanMode>('vision');
+  const isOfflineForced = process.env.EXPO_PUBLIC_AI_MODE?.trim() === 'offline_only';
+  const [scanMode, setScanMode] = useState<ScanMode>(isOfflineForced ? 'quick' : 'vision');
   const [selectedBase64, setSelectedBase64] = useState<string | null>(null);
   const [selectedMimeType, setSelectedMimeType] = useState<string>('image/jpeg');
   const [selectedMealType, setSelectedMealType] = useState<MealType>('lunch');
@@ -102,10 +115,7 @@ export function ScanScreen() {
         if (mode === 'vision' && selectedBase64 && !analysis) {
           runVisionAnalysis(selectedBase64, selectedMimeType);
         } else if (mode === 'quick' && candidates.length === 0) {
-          const imagePayload = selectedBase64
-            ? `data:${selectedMimeType};base64,${selectedBase64}`
-            : selectedImage;
-          recognize(imagePayload);
+          recognize(selectedImage);
         }
       }
     },
@@ -137,25 +147,15 @@ export function ScanScreen() {
 
         const pickerOptions: ImagePicker.ImagePickerOptions = {
           mediaTypes: ['images'],
-          quality: 0.8,
+          quality: 0.85,
           allowsEditing: true,
-          aspect: [4, 3],
+          aspect: scanMode === 'quick' ? [1, 1] : [4, 3],
           base64: true,
         };
 
         const result = useCamera
-          ? await ImagePicker.launchCameraAsync({
-              mediaTypes: ['images'],
-              quality: 0.85,
-              allowsEditing: true,
-              aspect: [1, 1],
-            })
-          : await ImagePicker.launchImageLibraryAsync({
-              mediaTypes: ['images'],
-              quality: 0.85,
-              allowsEditing: true,
-              aspect: [1, 1],
-            });
+          ? await ImagePicker.launchCameraAsync(pickerOptions)
+          : await ImagePicker.launchImageLibraryAsync(pickerOptions);
 
         if (!result.canceled && result.assets && result.assets.length > 0) {
           const asset = result.assets[0];
@@ -163,7 +163,21 @@ export function ScanScreen() {
           resetQuick();
           resetVision();
           setSelectedImage(asset.uri);
-          await recognize(asset.uri);
+          setSelectedBase64(asset.base64 ?? null);
+          setSelectedMimeType(mimeType);
+
+          if (scanMode === 'vision') {
+            if (asset.base64) {
+              await runVisionAnalysis(asset.base64, mimeType);
+            } else {
+              notify.error(
+                'Lỗi đọc ảnh',
+                'Không lấy được dữ liệu ảnh để gửi AI phân tích. Vui lòng thử lại.'
+              );
+            }
+          } else {
+            await recognize(asset.uri);
+          }
         }
       } catch (err) {
         console.error('Pick image error:', err);
@@ -261,7 +275,6 @@ export function ScanScreen() {
   const activeError = scanMode === 'vision' ? visionError : quickError;
   const bestCandidate = candidates.length > 0 ? candidates[0] : null;
   const alternativeCandidates = candidates.length > 1 ? candidates.slice(1) : [];
-  const isOfflineForced = process.env.EXPO_PUBLIC_AI_MODE?.trim() === 'offline_only';
   const isCloudActive = bestCandidate
     ? bestCandidate.engineUsed === 'gemini_cloud'
     : !isOfflineForced && isOnline;

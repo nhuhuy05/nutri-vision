@@ -8,8 +8,13 @@ const config = getDefaultConfig(__dirname);
 config.resolver.sourceExts.push('sql');
 config.transformer.babelTransformerPath = require.resolve('./metro.sql-transformer.js');
 
-// Add wasm asset support & COEP/COOP headers for expo-sqlite on web
-config.resolver.assetExts.push('wasm');
+// Add tflite & wasm asset support + COEP/COOP headers for expo-sqlite on web
+if (!config.resolver.assetExts.includes('tflite')) {
+  config.resolver.assetExts.push('tflite');
+}
+if (!config.resolver.assetExts.includes('wasm')) {
+  config.resolver.assetExts.push('wasm');
+}
 config.server.enhanceMiddleware = (middleware) => {
   return (req, res, next) => {
     res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');

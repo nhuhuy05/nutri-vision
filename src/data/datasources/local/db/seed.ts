@@ -49,7 +49,7 @@ export async function seedDatabase(
 
   const seedCount = existingSeeds[0]?.count ?? 0;
 
-  if (seedCount === 0) {
+  if (seedCount < VIETNAMESE_FOODS_DATA.length) {
     for (const food of VIETNAMESE_FOODS_DATA) {
       const foodId = food.id;
       const weight = food.servingWeightGrams || 100;

@@ -70,7 +70,11 @@ export class FoodRecognitionRepositoryImpl implements IFoodRecognitionRepository
       }
 
       if (results.length === 0) {
-        return fail(new NotFoundFailure('Không nhận diện được món ăn nào trong ảnh.'));
+        return fail(
+          new NotFoundFailure(
+            'Chưa nhận diện chắc chắn món này (có thể ngoài danh mục 40 món offline). Hãy chụp rõ hơn hoặc tìm kiếm/nhập thủ công.'
+          )
+        );
       }
 
       return ok(results);

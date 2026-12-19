@@ -1,3 +1,9 @@
+import { Buffer } from 'buffer';
+import jpeg from 'jpeg-js';
+import type { ImageManipulator as ImageManipulatorType, ImageRef, SaveFormat as SaveFormatType } from 'expo-image-manipulator';
+
+type ManipulatorCtx = ReturnType<typeof ImageManipulatorType.manipulate>;
+
 export interface PreprocessedImage {
   uri: string;
   width: number;
@@ -12,9 +18,35 @@ export interface ModelPreprocessConfig {
   dtype: 'float32';
 }
 
+export interface PreprocessTimings {
+  manipulateMs: number;
+  decodeMs: number;
+  tensorMs: number;
+  totalMs: number;
+}
+
+export interface TensorPreprocessResult {
+  tensor: Float32Array;
+  width: number;
+  height: number;
+  channels: 3;
+  timings: PreprocessTimings;
+}
+
 export interface Base64ImagePayload {
   base64: string;
   mimeType: string;
+}
+
+function nowMs(): number {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now();
+  }
+  return Date.now();
+}
+
+function roundMs(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 function inferMimeTypeFromUri(imageUri: string): string {
@@ -29,7 +61,7 @@ export class ImagePreprocessor {
   private targetSize = 224;
 
   /**
-   * Chuẩn bị thông số hình ảnh cho On-Device TFLite (kích thước chuẩn 224x224x3).
+   * Chuẩn bị thông số hình ảnh cơ bản.
    */
   async preprocess(imageUri: string): Promise<PreprocessedImage> {
     if (!imageUri) {
@@ -41,6 +73,142 @@ export class ImagePreprocessor {
       width: this.targetSize,
       height: this.targetSize,
       channels: 3,
+    };
+  }
+
+  /**
+   * Tiền xử lý ảnh thật cho model TFLite (nhúng EXIF orientation, center-crop 1:1,
+   * resize bilinear tương đương sang inputSize x inputSize, decode JPEG -> RGBA -> RGB Float32Array)
+   * đồng thời đo thời gian từng chặng để kiểm chuẩn trên máy thật.
+   */
+  async toFloat32Tensor(
+    imageUri: string,
+    config: ModelPreprocessConfig
+  ): Promise<TensorPreprocessResult> {
+    if (!imageUri) {
+      throw new Error('Image URI cannot be empty');
+    }
+
+    const totalStart = nowMs();
+
+    // Lazy require để tránh khởi tạo Expo native module khi app chưa cần (Jest / Web / boot)
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const manipulatorMod = require('expo-image-manipulator') as {
+      ImageManipulator: typeof ImageManipulatorType;
+      SaveFormat: typeof SaveFormatType;
+    };
+    const { ImageManipulator, SaveFormat } = manipulatorMod;
+
+    let loadCtx: ManipulatorCtx | null = null;
+    let baseRef: ImageRef | null = null;
+    let procCtx: ManipulatorCtx | null = null;
+    let finalRef: ImageRef | null = null;
+
+    let base64Jpeg: string | undefined;
+    const tManipStart = nowMs();
+    try {
+      // Downsample ngay khi decode native nhằm tiết kiệm RAM và bake EXIF orientation
+      loadCtx = ImageManipulator.manipulate(imageUri, {
+        maxWidth: 1024,
+        maxHeight: 1024,
+      });
+      const renderedBase = await loadCtx.renderAsync();
+      baseRef = renderedBase;
+
+      const srcW = renderedBase.width;
+      const srcH = renderedBase.height;
+
+      const nextProcCtx = ImageManipulator.manipulate(renderedBase);
+      procCtx = nextProcCtx;
+      if (config.resizeMode === 'center_crop_1_1_then_resize' && srcW !== srcH) {
+        const cropSize = Math.min(srcW, srcH);
+        const originX = Math.floor((srcW - cropSize) / 2);
+        const originY = Math.floor((srcH - cropSize) / 2);
+        nextProcCtx.crop({ originX, originY, width: cropSize, height: cropSize });
+      }
+      nextProcCtx.resize({ width: config.inputSize, height: config.inputSize });
+
+      const renderedFinal = await nextProcCtx.renderAsync();
+      finalRef = renderedFinal;
+      const saved = await renderedFinal.saveAsync({
+        format: SaveFormat.JPEG,
+        compress: 1,
+        base64: true,
+      });
+      base64Jpeg = saved.base64;
+    } finally {
+      try {
+        finalRef?.release?.();
+      } catch {}
+      try {
+        procCtx?.release?.();
+      } catch {}
+      try {
+        baseRef?.release?.();
+      } catch {}
+      try {
+        loadCtx?.release?.();
+      } catch {}
+    }
+    const manipulateMs = roundMs(nowMs() - tManipStart);
+
+    if (!base64Jpeg) {
+      throw new Error('Không thể xuất dữ liệu ảnh JPEG đã chuẩn hóa từ ImageManipulator.');
+    }
+
+    // Chặng 2: Decode JPEG -> RGBA
+    const tDecodeStart = nowMs();
+    const jpegBytes = Buffer.from(base64Jpeg, 'base64');
+    const decoded = jpeg.decode(jpegBytes, { useTArray: true, formatAsRGBA: true });
+    const decodeMs = roundMs(nowMs() - tDecodeStart);
+
+    if (decoded.width !== config.inputSize || decoded.height !== config.inputSize) {
+      throw new Error(
+        `Kích thước ảnh sau decode (${decoded.width}x${decoded.height}) không khớp ${config.inputSize}x${config.inputSize}.`
+      );
+    }
+
+    // Chặng 3: Chuyển RGBA -> RGB Float32Array khớp dải giá trị lúc train
+    const tTensorStart = nowMs();
+    const pixelCount = config.inputSize * config.inputSize;
+    const rgba = decoded.data;
+    if (rgba.length !== pixelCount * 4) {
+      throw new Error(
+        `Độ dài buffer RGBA không hợp lệ: ${rgba.length} (kỳ vọng ${pixelCount * 4}).`
+      );
+    }
+
+    const tensor = new Float32Array(pixelCount * 3);
+    const [rangeMin, rangeMax] = config.range;
+
+    if (rangeMin === 0 && rangeMax === 255) {
+      // MobileNetV3Large(include_preprocessing=True) đã tích hợp Rescaling nội bộ, giữ [0, 255]
+      for (let p = 0, s = 0, d = 0; p < pixelCount; p++, s += 4, d += 3) {
+        tensor[d] = rgba[s];
+        tensor[d + 1] = rgba[s + 1];
+        tensor[d + 2] = rgba[s + 2];
+      }
+    } else {
+      const scale = (rangeMax - rangeMin) / 255;
+      for (let p = 0, s = 0, d = 0; p < pixelCount; p++, s += 4, d += 3) {
+        tensor[d] = rgba[s] * scale + rangeMin;
+        tensor[d + 1] = rgba[s + 1] * scale + rangeMin;
+        tensor[d + 2] = rgba[s + 2] * scale + rangeMin;
+      }
+    }
+
+    const tensorMs = roundMs(nowMs() - tTensorStart);
+    const totalMs = roundMs(nowMs() - totalStart);
+    const timings: PreprocessTimings = { manipulateMs, decodeMs, tensorMs, totalMs };
+
+    console.log('[ImagePreprocessor] timings:', JSON.stringify(timings));
+
+    return {
+      tensor,
+      width: config.inputSize,
+      height: config.inputSize,
+      channels: 3,
+      timings,
     };
   }
 
