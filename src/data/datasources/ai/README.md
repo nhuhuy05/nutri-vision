@@ -29,23 +29,26 @@ NutriVision kết hợp 2 động cơ AI hoạt động thông qua bộ điều 
 
 2. **`TFLiteEngine.ts` (On-Device Local AI)**:
    - Chạy hoàn toàn trên thiết bị (Offline 100%).
-   - Cung cấp Top-K ứng viên từ ảnh chụp theo danh mục 14 món chuẩn trong `labels.vi.json` (khớp 1-1 với `vietnameseFoods.ts`).
+   - Hỗ trợ cả **v1.0.0** (`MobileNetV3Large`, 10 món Việt, output `softmax`) và **v2.0.0** (`EfficientNetV2B0`, **40 món ăn + 1 lớp `other_unknown`**, output raw **`logits`** kèm **Temperature Scaling + Free-Energy OOD rejection**).
+   - Danh mục SQLite (`vietnameseFoods.ts`) đã mở rộng lên **43 món** để tra cứu thủ công và đồng bộ với toàn bộ 40 món của model `v2.0.0`.
 
 ---
 
-## 2. Chuẩn tiền xử lý & Tích hợp Model TFLite (Keras MobileNetV3Large)
+## 2. Chuẩn tiền xử lý & Tích hợp Model TFLite (Keras `EfficientNetV2B0` / `MobileNetV3Large`)
 
-> **Cảnh báo tránh sai âm thầm:** Keras `MobileNetV3Large` mặc định (`include_preprocessing=True`) **đã nhúng sẵn lớp `Rescaling` (`x / 127.5 - 1.0`)** bên trong model. **TUYỆT ĐỐI KHÔNG** chia pixel cho `255` hay đưa về `[-1, 1]` ở phía TypeScript, nếu không ảnh sẽ bị chuẩn hóa 2 lần (double normalization).
+> **Cảnh báo tránh sai âm thầm:** Keras `EfficientNetV2B0` và `MobileNetV3Large` mặc định (`include_preprocessing=True`) **đã nhúng sẵn lớp `Rescaling` nội bộ** bên trong model. **TUYỆT ĐỐI KHÔNG** chia pixel cho `255` hay đưa về `[-1, 1]` ở phía TypeScript, nếu không ảnh sẽ bị chuẩn hóa 2 lần (double normalization).
 
 ### Hợp đồng Input / Output bắt buộc
-- **Kiến trúc**: `tf.keras.applications.MobileNetV3Large(input_shape=(224, 224, 3), include_top=False, include_preprocessing=True)` + `Dense(14, activation='softmax')`.
+- **Kiến trúc v2.0.0**: `tf.keras.applications.EfficientNetV2B0(input_shape=(224, 224, 3), include_top=False, include_preprocessing=True)` + `Dense(41, activation=None, name='logits')` (40 lớp món ăn + lớp `40: other_unknown`).
 - **Quantization**: `optimizations=[tf.lite.Optimize.DEFAULT]` + `supported_types=[tf.float16]` (nén trọng số sang float16; **giữ nguyên input/output là `float32`**).
 - **Input tensor**: `[1, 224, 224, 3]`, `float32` (`Float32Array`, đúng `602.112` bytes), kênh màu **`RGB`**, dải giá trị **`[0, 255]`**, tiền xử lý **center-crop `1:1`** trước khi resize bilinear `224×224`.
-- **Output tensor**: `[1, 14]`, `float32` (xác suất Softmax).
+- **Output tensor**:
+  - `v1.0.0`: `[1, 10]`, `float32` (`outputActivation: "softmax"`).
+  - `v2.0.0`: `[1, 41]`, `float32` (`outputActivation: "logits"`); `TFLiteEngine` áp dụng **Temperature Scaling**, **Free-Energy** (`-logSumExp(food_logits)`), kiểm tra xác suất `other_unknown` và khoảng cách `top1 - top2` trước khi hiển thị món.
 
-### Quy trình tích hợp Native (Đợt 2)
-1. Chạy `scripts/ml/train_vn_food_classifier.py` trên Google Colab để tạo `food_classifier.tflite` và kiểm chứng với `tf.lite.Interpreter`.
-2. Copy file vào `assets/models/food_classifier.tflite`, thêm `config.resolver.assetExts.push('tflite')` vào `metro.config.js`.
+### Quy trình huấn luyện & tích hợp v2.0.0
+1. Chạy notebook `scripts/ml/nutrivision_v2_colab.ipynb` trên Google Colab (T4 GPU) để tải dữ liệu (`vn-food-combined-2026` + `ethz/food101` + `clane9/imagenet-100` + ảnh tổng hợp non-food), train, hiệu chuẩn `temperature` & `maxEnergy`, kiểm chứng `tf.lite.Interpreter` và tải về `nutrivision_v2_artifacts.zip`.
+2. Giải nén và cập nhật đồng bộ cùng lúc: `assets/models/food_classifier.tflite`, `src/data/datasources/ai/labels.vi.json`, `scripts/ml/golden_test_vectors.json`.
 3. Cài thư viện:
    ```bash
    npx expo install react-native-fast-tflite react-native-nitro-modules expo-image-manipulator expo-asset jpeg-js buffer

@@ -35,7 +35,8 @@ export function ScanScreen() {
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
-  const [scanMode, setScanMode] = useState<ScanMode>('vision');
+  const isOfflineForced = process.env.EXPO_PUBLIC_AI_MODE?.trim() === 'offline_only';
+  const [scanMode, setScanMode] = useState<ScanMode>(isOfflineForced ? 'quick' : 'vision');
   const [selectedBase64, setSelectedBase64] = useState<string | null>(null);
   const [selectedMimeType, setSelectedMimeType] = useState<string>('image/jpeg');
   const [selectedMealType, setSelectedMealType] = useState<MealType>('lunch');
@@ -110,10 +111,7 @@ export function ScanScreen() {
         if (mode === 'vision' && selectedBase64 && !analysis) {
           runVisionAnalysis(selectedBase64, selectedMimeType);
         } else if (mode === 'quick' && candidates.length === 0) {
-          const imagePayload = selectedBase64
-            ? `data:${selectedMimeType};base64,${selectedBase64}`
-            : selectedImage;
-          recognize(imagePayload);
+          recognize(selectedImage);
         }
       }
     },
@@ -266,7 +264,6 @@ export function ScanScreen() {
   const activeError = scanMode === 'vision' ? visionError : quickError;
   const bestCandidate = candidates.length > 0 ? candidates[0] : null;
   const alternativeCandidates = candidates.length > 1 ? candidates.slice(1) : [];
-  const isOfflineForced = process.env.EXPO_PUBLIC_AI_MODE?.trim() === 'offline_only';
   const isCloudActive = bestCandidate
     ? bestCandidate.engineUsed === 'gemini_cloud'
     : !isOfflineForced && isOnline;
