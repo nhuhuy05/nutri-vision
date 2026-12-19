@@ -40,7 +40,10 @@ export class GeminiVisionEngine implements IFoodClassifierEngine {
     }
 
     const { base64: base64Image, mimeType } = await this.preprocessor.toBase64WithMime(imageUri);
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}`;
+    const primaryModel = (process.env.EXPO_PUBLIC_GEMINI_MODEL || 'gemini-2.5-flash').trim();
+    const candidateModels = Array.from(
+      new Set([primaryModel, 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite'])
+    );
 
     const promptText = `
 Bạn là chuyên gia dinh dưỡng và chuyên gia thị giác máy tính hàng đầu về ẩm thực Việt Nam.
@@ -92,21 +95,41 @@ Yêu cầu xuất ra JSON duy nhất theo schema:
       },
     };
 
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(requestBody),
-    });
+    let data: { candidates?: { content?: { parts?: { text?: string }[] } }[] } | null = null;
+    let lastErr: Error | null = null;
 
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`Gemini API Error (${response.status}): ${errText}`);
+    for (let idx = 0; idx < candidateModels.length; idx++) {
+      const modelName = candidateModels[idx];
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${apiKey.trim()}`;
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(requestBody),
+      });
+
+      if (!response.ok) {
+        const errText = await response.text();
+        lastErr = new Error(`Gemini API Error (${response.status}): ${errText}`);
+        const isTransient =
+          response.status === 503 ||
+          response.status === 500 ||
+          response.status === 502 ||
+          response.status === 504 ||
+          /high demand|overloaded|unavailable/i.test(errText);
+        if (isTransient && idx < candidateModels.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 300 * (idx + 1)));
+          continue;
+        }
+        throw lastErr;
+      }
+
+      data = await response.json();
+      break;
     }
 
-    const data = await response.json();
-    const candidateText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
 
     if (!candidateText) {
       throw new Error('Không nhận được phản hồi phân tích hình ảnh từ Gemini.');

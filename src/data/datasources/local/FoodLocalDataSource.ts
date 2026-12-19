@@ -3,6 +3,7 @@ import { getDrizzleDb, schema } from './db/connection';
 import { FoodRow } from '../../dto/local';
 import { normalizeVietnameseText, mapCategoryCode } from './db/seed';
 import { FoodItem } from '../../../domain/entities/FoodItem';
+import { GUEST_USER_ID } from '../../../domain/constants/defaultGoals';
 
 const foodProjection = {
   id: schema.foods.id,
@@ -101,6 +102,7 @@ export class FoodLocalDataSource {
   ): Promise<FoodRow> {
     const db = await getDrizzleDb();
     const nowMs = Date.now();
+    const creatorId = userId?.trim() || GUEST_USER_ID;
     const id = `custom_${nowMs}_${Math.random().toString(36).slice(2, 7)}`;
     const weight = item.servingWeightGrams && item.servingWeightGrams > 0 ? item.servingWeightGrams : 100;
     const cal100g = Math.round(((item.calories * 100) / weight) * 10) / 10;
@@ -108,10 +110,21 @@ export class FoodLocalDataSource {
     const carbs100g = Math.round(((item.carbs * 100) / weight) * 10) / 10;
     const fat100g = Math.round(((item.fat * 100) / weight) * 10) / 10;
 
+    await db
+      .insert(schema.userProfiles)
+      .values({
+        id: creatorId,
+        isGuest: creatorId === GUEST_USER_ID ? 1 : 0,
+        name: creatorId === GUEST_USER_ID ? 'Khách' : 'Người dùng NutriVision',
+        createdAt: nowMs,
+        updatedAt: nowMs,
+      })
+      .onConflictDoNothing();
+
     await db.insert(schema.foods).values({
       id,
-      source: 'custom',
-      createdBy: userId || null,
+      source: 'user',
+      createdBy: creatorId,
       name: item.name.trim(),
       nameEn: item.nameEn?.trim() || null,
       nameNormalized: normalizeVietnameseText(item.name),

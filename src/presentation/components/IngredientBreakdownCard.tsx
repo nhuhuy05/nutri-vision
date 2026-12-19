@@ -39,6 +39,8 @@ interface IngredientBreakdownCardProps {
   onToggleIngredient: (id: string) => void;
   onAdjustGrams: (id: string, delta: number) => void;
   onSaveToDiary: () => void;
+  quickAddChoices?: { id: string; name: string; defaultGrams: number }[];
+  onQuickAddIngredient?: (id: string) => void;
 }
 
 export function IngredientBreakdownCard({
@@ -53,6 +55,8 @@ export function IngredientBreakdownCard({
   onToggleIngredient,
   onAdjustGrams,
   onSaveToDiary,
+  quickAddChoices,
+  onQuickAddIngredient,
 }: IngredientBreakdownCardProps) {
   const selectedCount = ingredients.filter((i) => i.selected).length;
   const inputTypeLabel =
@@ -180,6 +184,28 @@ export function IngredientBreakdownCard({
           </View>
         );
       })}
+
+      {/* Quick Add Pantry Ingredients */}
+      {quickAddChoices && quickAddChoices.length > 0 && onQuickAddIngredient && (
+        <View style={styles.quickAddSection}>
+          <Text style={styles.quickAddTitle}>
+            + Bổ sung nhanh nguyên liệu sẵn có trong bếp:
+          </Text>
+          <View style={styles.quickAddChips}>
+            {quickAddChoices.map((choice) => (
+              <TouchableOpacity
+                key={choice.id}
+                style={styles.quickAddChip}
+                onPress={() => onQuickAddIngredient(choice.id)}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="add-circle-outline" size={14} color={COLORS.primary} />
+                <Text style={styles.quickAddChipText}>{choice.name}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+      )}
 
       {/* Quick Save to Diary */}
       <View style={styles.saveBox}>
@@ -418,6 +444,40 @@ const styles = StyleSheet.create({
     marginTop: 6,
     borderWidth: 1,
     borderColor: COLORS.border,
+  },
+  quickAddSection: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 12,
+    marginTop: 4,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
+  quickAddTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+    marginBottom: 8,
+  },
+  quickAddChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  quickAddChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.primaryLight,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  quickAddChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.primaryDark,
   },
   saveLabel: {
     fontSize: 12,

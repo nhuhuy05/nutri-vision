@@ -7,10 +7,19 @@ import {
   RecipeDifficulty,
   RecipeSuggestion,
   SuggestRecipesInput,
+  VisionImageItem,
 } from '../../../domain/entities/IngredientAnalysis';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const FALLBACK_GEMINI_MODELS = ['gemini-2.5-flash-lite', 'gemini-3.1-flash-lite'];
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+function isTransientOverloadError(status: number, message: string): boolean {
+  if (status === 503 || status === 500 || status === 502 || status === 504) {
+    return true;
+  }
+  return /high demand|overloaded|unavailable|temporarily/i.test(message);
+}
 
 const VALID_CATEGORIES: IngredientCategory[] = [
   'protein',
@@ -456,6 +465,9 @@ export interface GeminiVisionConfig {
   model?: string;
   edgeFunctionUrl?: string;
   fetchImpl?: typeof fetch;
+  resolveUriToBase64?: (
+    uri: string
+  ) => Promise<{ base64: string; mimeType: string }>;
 }
 
 export class GeminiVisionDataSource {
@@ -463,6 +475,9 @@ export class GeminiVisionDataSource {
   private readonly model: string;
   private readonly edgeFunctionUrl: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly resolveUriToBase64?: (
+    uri: string
+  ) => Promise<{ base64: string; mimeType: string }>;
 
   constructor(config?: GeminiVisionConfig) {
     this.apiKey = (
@@ -482,10 +497,60 @@ export class GeminiVisionDataSource {
     ).trim();
     this.fetchImpl =
       config?.fetchImpl ?? ((url, init) => globalThis.fetch(url, init));
+    this.resolveUriToBase64 = config?.resolveUriToBase64;
   }
 
   isConfigured(): boolean {
-    return this.apiKey.length > 0 || this.edgeFunctionUrl.length > 0;
+    const hasValidKey =
+      this.apiKey.length > 0 && !this.apiKey.includes('your-gemini-api-key');
+    return hasValidKey || this.edgeFunctionUrl.length > 0;
+  }
+
+  private async buildInlineImageParts(
+    input: AnalyzeIngredientsInput
+  ): Promise<{ inline_data: { mime_type: string; data: string } }[]> {
+    const rawItems: VisionImageItem[] =
+      input.images && input.images.length > 0
+        ? input.images
+        : input.imageBase64
+          ? [{ base64: input.imageBase64, mimeType: input.mimeType || 'image/jpeg' }]
+          : [];
+
+    const parts: { inline_data: { mime_type: string; data: string } }[] = [];
+    for (const item of rawItems) {
+      let base64 = item.base64?.trim() || '';
+      let mimeType = item.mimeType || 'image/jpeg';
+
+      if (!base64 && item.uri) {
+        if (item.uri.startsWith('data:image')) {
+          const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(item.uri);
+          if (match) {
+            mimeType = match[1];
+            base64 = match[2];
+          }
+        } else if (this.resolveUriToBase64) {
+          const resolved = await this.resolveUriToBase64(item.uri);
+          base64 = resolved.base64;
+          mimeType = resolved.mimeType || mimeType;
+        }
+      }
+
+      const cleaned = base64.replace(/^data:[^;]+;base64,/, '').trim();
+      if (cleaned.length > 0) {
+        parts.push({
+          inline_data: {
+            mime_type: mimeType,
+            data: cleaned,
+          },
+        });
+      }
+    }
+
+    if (parts.length === 0) {
+      throw new Error('Không đọc được dữ liệu hình ảnh để gửi phân tích.');
+    }
+
+    return parts;
   }
 
   async analyzeImage(input: AnalyzeIngredientsInput): Promise<IngredientAnalysisResult> {
@@ -493,26 +558,30 @@ export class GeminiVisionDataSource {
       return this.buildDemoAnalysis(input.dailyCalorieRemaining);
     }
 
+    const imageParts = await this.buildInlineImageParts(input);
+
     if (this.edgeFunctionUrl) {
-      return this.callEdgeFunctionAnalysis(input);
+      return this.callEdgeFunctionAnalysis({
+        ...input,
+        imageBase64: imageParts[0].inline_data.data,
+        mimeType: imageParts[0].inline_data.mime_type,
+        images: imageParts.map((p) => ({
+          base64: p.inline_data.data,
+          mimeType: p.inline_data.mime_type,
+        })),
+      });
     }
 
-    const prompt = this.buildImageAnalysisPrompt(input.dailyCalorieRemaining);
-    const cleanedBase64 = input.imageBase64.replace(/^data:[^;]+;base64,/, '');
+    const prompt = this.buildImageAnalysisPrompt(
+      input.dailyCalorieRemaining,
+      imageParts.length
+    );
 
     const body = {
       contents: [
         {
           role: 'user',
-          parts: [
-            { text: prompt },
-            {
-              inline_data: {
-                mime_type: input.mimeType || 'image/jpeg',
-                data: cleanedBase64,
-              },
-            },
-          ],
+          parts: [{ text: prompt }, ...imageParts],
         },
       ],
       generationConfig: {
@@ -608,29 +677,50 @@ export class GeminiVisionDataSource {
   }
 
   private async callGeminiApi(payload: unknown): Promise<string> {
-    const url = `${GEMINI_API_BASE}/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+    const candidateModels = Array.from(
+      new Set([this.model, ...FALLBACK_GEMINI_MODELS].filter(Boolean))
+    );
 
-    const response = await this.fetchImpl(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
+    let lastError: Error | null = null;
 
-    const data = (await response.json()) as GeminiGenerateContentResponse;
+    for (let idx = 0; idx < candidateModels.length; idx++) {
+      const targetModel = candidateModels[idx];
+      const url = `${GEMINI_API_BASE}/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
 
-    if (!response.ok) {
-      const apiMsg = data?.error?.message || `HTTP ${response.status}`;
-      throw new Error(`Gemini Vision API lỗi: ${apiMsg}`);
+      const response = await this.fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = (await response.json()) as GeminiGenerateContentResponse;
+
+      if (!response.ok) {
+        const apiMsg = data?.error?.message || `HTTP ${response.status}`;
+        lastError = new Error(`Gemini Vision API lỗi: ${apiMsg}`);
+
+        if (
+          isTransientOverloadError(response.status, apiMsg) &&
+          idx < candidateModels.length - 1
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 350 * (idx + 1)));
+          continue;
+        }
+
+        throw lastError;
+      }
+
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) {
+        throw new Error('Gemini Vision API không trả về dữ liệu phân tích.');
+      }
+
+      return text;
     }
 
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) {
-      throw new Error('Gemini Vision API không trả về dữ liệu phân tích.');
-    }
-
-    return text;
+    throw lastError ?? new Error('Gemini Vision API không khả dụng.');
   }
 
   private async callEdgeFunctionAnalysis(
@@ -677,19 +767,27 @@ export class GeminiVisionDataSource {
     return parseRecipeSuggestionsJson(rawText);
   }
 
-  private buildImageAnalysisPrompt(dailyCalorieRemaining?: number): string {
+  private buildImageAnalysisPrompt(
+    dailyCalorieRemaining?: number,
+    imageCount: number = 1
+  ): string {
     const calorieHint =
       typeof dailyCalorieRemaining === 'number' && dailyCalorieRemaining > 0
         ? `Người dùng còn khoảng ${Math.round(dailyCalorieRemaining)} kcal cho mục tiêu hôm nay — hãy ưu tiên gợi ý món phù hợp mức calo này.`
         : '';
 
+    const multiImageInstruction =
+      imageCount > 1
+        ? `Người dùng cung cấp ${imageCount} bức ảnh (có thể là nhiều nguyên liệu bếp hoặc nhiều món ăn khác nhau). Hãy quan sát TẤT CẢ ${imageCount} ảnh, gộp các nguyên liệu trùng nhau và tổng hợp đầy đủ mọi thành phần xuất hiện trong các ảnh.`
+        : 'Hãy phân tích hình ảnh được cung cấp (có thể là món ăn đã nấu hoặc các nguyên liệu sống/tủ lạnh).';
+
     return [
       'Bạn là chuyên gia dinh dưỡng và đầu bếp ẩm thực Việt Nam.',
-      'Hãy phân tích hình ảnh được cung cấp (có thể là món ăn đã nấu hoặc các nguyên liệu sống/tủ lạnh).',
+      multiImageInstruction,
       'Yêu cầu bắt buộc (trả lời hoàn toàn bằng tiếng Việt):',
       '1. Xác định inputType: "cooked_dish" (món đã nấu), "raw_ingredients" (nguyên liệu thô), hoặc "mixed".',
-      '2. Liệt kê TỪNG nguyên liệu nhận diện được trong ảnh kèm ước lượng khối lượng (gram), lượng calo (kcal), protein (g), carbs (g), fat (g), độ tin cậy (0 đến 1), và phân loại (protein, carb, vegetable, fat, seasoning, other).',
-      '3. Từ đúng các nguyên liệu đã nhận diện ở trên, gợi ý 3 món ăn ngon, dễ nấu kiểu Việt Nam hoặc healthy. Với mỗi món nêu rõ: nguyên liệu đã khớp (matchedIngredients), nguyên liệu cần thêm (missingIngredients), tổng calo/macro ước tính cho 1 khẩu phần, thời gian nấu (phút), độ khó (easy/medium/hard), và 3-5 bước nấu ngắn gọn.',
+      '2. Liệt kê TỪNG nguyên liệu nhận diện được xuyên suốt các ảnh kèm ước lượng tổng khối lượng (gram), lượng calo (kcal), protein (g), carbs (g), fat (g), độ tin cậy (0 đến 1), và phân loại (protein, carb, vegetable, fat, seasoning, other).',
+      '3. Từ tập hợp các nguyên liệu đã nhận diện ở trên, gợi ý 3 món ăn ngon, dễ nấu kiểu Việt Nam hoặc healthy kết hợp được nhiều nguyên liệu nhất. Với mỗi món nêu rõ: nguyên liệu đã khớp (matchedIngredients), nguyên liệu cần thêm (missingIngredients), tổng calo/macro ước tính cho 1 khẩu phần, thời gian nấu (phút), độ khó (easy/medium/hard), và 3-5 bước nấu ngắn gọn.',
       calorieHint,
       'Trả về đúng JSON theo schema, không thêm text ngoài JSON.',
     ]

@@ -1,0 +1,28 @@
+{
+  "modelVersion": "0.1.0",
+  "labelsVersion": "1.0.0",
+  "minimumConfidence": 0.8,
+  "preprocessing": {
+    "inputShape": [1, 224, 224, 3],
+    "dtype": "float32",
+    "colorSpace": "RGB",
+    "range": [0, 255],
+    "includePreprocessing": true,
+    "resizeMode": "center_crop_1_1_then_resize",
+    "outputActivation": "softmax"
+  },
+  "classes": [
+    { "index": 0, "id": "bean", "name": "Đậu que" },
+    { "index": 1, "id": "eggplant", "name": "Cà tím" },
+    { "index": 2, "id": "broccoli", "name": "Bông cải xanh" },
+    { "index": 3, "id": "cabbage", "name": "Bắp cải" },
+    { "index": 4, "id": "bell-pepper", "name": "Ớt chuông" },
+    { "index": 5, "id": "carrot", "name": "Cà rốt" },
+    { "index": 6, "id": "cauliflower", "name": "Súp lơ trắng" },
+    { "index": 7, "id": "cucumber", "name": "Dưa leo" },
+    { "index": 8, "id": "potato", "name": "Khoai tây" },
+    { "index": 9, "id": "pumpkin", "name": "Bí đỏ" },
+    { "index": 10, "id": "radish", "name": "Củ cải" },
+    { "index": 11, "id": "tomato", "name": "Cà chua" }
+  ]
+}

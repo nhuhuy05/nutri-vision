@@ -14,10 +14,13 @@ import { GoalRemoteDataSource } from '../data/datasources/remote/GoalRemoteDataS
 import { WaterRemoteDataSource } from '../data/datasources/remote/WaterRemoteDataSource';
 
 // AI DataSources
+import { ImagePreprocessor } from '../data/datasources/ai/ImagePreprocessor';
 import { GeminiVisionEngine } from '../data/datasources/ai/engines/GeminiVisionEngine';
 import { TFLiteEngine } from '../data/datasources/ai/engines/TFLiteEngine';
+import { IngredientClassifierEngine } from '../data/datasources/ai/engines/IngredientClassifierEngine';
 import { RecognitionStrategy } from '../data/datasources/ai/RecognitionStrategy';
 import { GeminiVisionDataSource } from '../data/datasources/ai/GeminiVisionDataSource';
+import { LocalIngredientVisionDataSource } from '../data/datasources/ai/LocalIngredientVisionDataSource';
 import { FoodRecommenderEngine } from '../data/datasources/ai/engines/FoodRecommenderEngine';
 
 // Infrastructure
@@ -82,14 +85,23 @@ const goalRemoteDataSource = new GoalRemoteDataSource();
 const waterRemoteDataSource = new WaterRemoteDataSource();
 
 export const networkInfo = new NetworkInfo();
-export const geminiVisionEngine = new GeminiVisionEngine();
-export const tfliteEngine = new TFLiteEngine();
+export const imagePreprocessor = new ImagePreprocessor();
+export const geminiVisionEngine = new GeminiVisionEngine(imagePreprocessor);
+export const tfliteEngine = new TFLiteEngine(imagePreprocessor);
+export const ingredientClassifierEngine = new IngredientClassifierEngine(imagePreprocessor);
 export const recognitionStrategy = new RecognitionStrategy(
   geminiVisionEngine,
   tfliteEngine,
   networkInfo
 );
-export const geminiVisionDataSource = new GeminiVisionDataSource();
+export const geminiVisionDataSource = new GeminiVisionDataSource({
+  resolveUriToBase64: (uri) => imagePreprocessor.toCompressedBase64ForCloud(uri),
+});
+export const localIngredientVisionDataSource = new LocalIngredientVisionDataSource(
+  ingredientClassifierEngine,
+  tfliteEngine,
+  foodLocalDataSource
+);
 
 // 2. Repositories
 export const foodRepository = new FoodRepositoryImpl(foodLocalDataSource);
@@ -114,7 +126,9 @@ export const foodRecognitionRepository = new FoodRecognitionRepositoryImpl(
   foodLocalDataSource
 );
 export const ingredientAnalysisRepository = new IngredientAnalysisRepositoryImpl(
-  geminiVisionDataSource
+  geminiVisionDataSource,
+  localIngredientVisionDataSource,
+  networkInfo
 );
 
 // 3. Use Cases

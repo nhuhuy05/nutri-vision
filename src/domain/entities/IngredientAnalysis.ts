@@ -10,7 +10,13 @@ export type FoodImageInputType = 'cooked_dish' | 'raw_ingredients' | 'mixed';
 
 export type RecipeDifficulty = 'easy' | 'medium' | 'hard';
 
-export type VisionAnalysisSource = 'gemini' | 'demo_fallback';
+export type VisionAnalysisSource = 'gemini' | 'local_tflite' | 'demo_fallback';
+
+export interface VisionImageItem {
+  uri?: string;
+  base64?: string;
+  mimeType?: string;
+}
 
 export interface DetectedIngredient {
   id: string;
@@ -53,8 +59,9 @@ export interface IngredientAnalysisResult {
 }
 
 export interface AnalyzeIngredientsInput {
-  imageBase64: string;
+  imageBase64?: string;
   mimeType?: string;
+  images?: VisionImageItem[];
   dailyCalorieRemaining?: number;
 }
 

@@ -7,11 +7,17 @@ import {
   DetectedIngredient,
   IngredientAnalysisResult,
   RecipeSuggestion,
+  VisionImageItem,
 } from '../../domain/entities/IngredientAnalysis';
 import {
   calculateTotalNutrition,
   scaleIngredientNutrition,
 } from '../../data/datasources/ai/GeminiVisionDataSource';
+import {
+  QUICK_ADD_INGREDIENTS,
+  buildDetectedIngredientFromCatalog,
+  rankOfflineRecipes,
+} from '../../data/datasources/local/db/offlineRecipes';
 
 export interface SelectableIngredient extends DetectedIngredient {
   selected: boolean;
@@ -35,18 +41,16 @@ export function useIngredientAnalysis() {
     [selectedIngredients]
   );
 
-  const analyzeImage = useCallback(
+  const analyzeImages = useCallback(
     async (
-      imageBase64: string,
-      mimeType: string = 'image/jpeg',
+      images: VisionImageItem[],
       dailyCalorieRemaining?: number
     ): Promise<{ data: IngredientAnalysisResult | null; error: string | null }> => {
       setIsAnalyzing(true);
       setError(null);
       try {
         const result = await analyzeIngredientsUseCase.execute({
-          imageBase64,
-          mimeType,
+          images,
           dailyCalorieRemaining,
         });
 
@@ -76,6 +80,17 @@ export function useIngredientAnalysis() {
     []
   );
 
+  const analyzeImage = useCallback(
+    async (
+      imageBase64: string,
+      mimeType: string = 'image/jpeg',
+      dailyCalorieRemaining?: number
+    ): Promise<{ data: IngredientAnalysisResult | null; error: string | null }> => {
+      return analyzeImages([{ base64: imageBase64, mimeType }], dailyCalorieRemaining);
+    },
+    [analyzeImages]
+  );
+
   const toggleIngredient = useCallback((id: string) => {
     setIngredients((prev) =>
       prev.map((item) =>
@@ -96,6 +111,39 @@ export function useIngredientAnalysis() {
       })
     );
   }, []);
+
+  const addQuickIngredient = useCallback(
+    (catalogId: string, dailyCalorieRemaining?: number) => {
+      const entry = QUICK_ADD_INGREDIENTS.find((item) => item.id === catalogId);
+      if (!entry) return;
+
+      const built = buildDetectedIngredientFromCatalog(entry, 1);
+
+      setIngredients((prev) => {
+        const existingIdx = prev.findIndex(
+          (i) => i.id === built.id || i.name.toLowerCase() === built.name.toLowerCase()
+        );
+        let nextList: SelectableIngredient[];
+        if (existingIdx >= 0) {
+          nextList = prev.map((item, idx) => {
+            if (idx !== existingIdx) return item;
+            const scaled = scaleIngredientNutrition(
+              item,
+              item.estimatedGrams + entry.defaultGrams
+            );
+            return { ...scaled, selected: true };
+          });
+        } else {
+          nextList = [...prev, { ...built, selected: true }];
+        }
+
+        const activeSelected = nextList.filter((i) => i.selected);
+        setRecipes(rankOfflineRecipes(activeSelected, dailyCalorieRemaining, 0));
+        return nextList;
+      });
+    },
+    []
+  );
 
   const refreshRecipes = useCallback(
     async (dailyCalorieRemaining?: number): Promise<RecipeSuggestion[]> => {
@@ -149,9 +197,12 @@ export function useIngredientAnalysis() {
     recipes,
     totals,
     error,
+    quickAddChoices: QUICK_ADD_INGREDIENTS,
     analyzeImage,
+    analyzeImages,
     toggleIngredient,
     adjustIngredientGrams,
+    addQuickIngredient,
     refreshRecipes,
     reset,
   };

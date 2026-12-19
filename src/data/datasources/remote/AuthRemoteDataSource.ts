@@ -84,7 +84,11 @@ export class AuthRemoteDataSource {
   async signOut(): Promise<void> {
     const { error } = await supabase.auth.signOut();
     if (error) {
-      throw new Error(`SignOut Error: ${error.message}`);
+      // Khi thiết bị đang mất mạng, fallback xóa session cục bộ để không chặn đăng xuất
+      const localSignOut = await supabase.auth.signOut({ scope: 'local' });
+      if (localSignOut.error) {
+        throw new Error(`SignOut Error: ${error.message}`);
+      }
     }
   }
 

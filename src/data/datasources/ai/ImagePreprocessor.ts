@@ -264,6 +264,61 @@ export class ImagePreprocessor {
   }
 
   /**
+   * Nén ảnh kích thước vừa phải (mặc định tối đa 1024px, chất lượng 0.78) sang Base64
+   * để gửi nhiều ảnh cùng lúc lên Cloud Vision nhanh và tiết kiệm băng thông / RAM.
+   */
+  async toCompressedBase64ForCloud(
+    imageUri: string,
+    maxDim: number = 1024,
+    compress: number = 0.78
+  ): Promise<Base64ImagePayload> {
+    if (!imageUri) {
+      throw new Error('Image URI cannot be empty');
+    }
+    if (imageUri.startsWith('data:image')) {
+      return this.toBase64WithMime(imageUri);
+    }
+
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const manipulatorMod = require('expo-image-manipulator') as {
+        ImageManipulator: typeof ImageManipulatorType;
+        SaveFormat: typeof SaveFormatType;
+      };
+      const { ImageManipulator, SaveFormat } = manipulatorMod;
+
+      let ctx: ManipulatorCtx | null = null;
+      let ref: ImageRef | null = null;
+      try {
+        ctx = ImageManipulator.manipulate(imageUri, {
+          maxWidth: maxDim,
+          maxHeight: maxDim,
+        });
+        ref = await ctx.renderAsync();
+        const saved = await ref.saveAsync({
+          format: SaveFormat.JPEG,
+          compress,
+          base64: true,
+        });
+        if (saved.base64) {
+          return { base64: saved.base64, mimeType: 'image/jpeg' };
+        }
+      } finally {
+        try {
+          ref?.release?.();
+        } catch {}
+        try {
+          ctx?.release?.();
+        } catch {}
+      }
+    } catch {
+      // Fallback sang đọc trực tiếp nếu môi trường không có native ImageManipulator (Web/Test)
+    }
+
+    return this.toBase64WithMime(imageUri);
+  }
+
+  /**
    * Chuyển đổi URI ảnh (từ Camera/Gallery) thành chuỗi Base64 nguyên chất
    * phục vụ gửi lên Cloud Vision API (Gemini 2.5 Flash).
    */
