@@ -14,9 +14,19 @@ export interface LabelClassEntry {
   name: string;
 }
 
+export interface CalibrationConfig {
+  temperature: number;
+  minConfidence: number;
+  maxUnknownProb: number;
+  maxEnergy?: number;
+  minMargin?: number;
+  unknownClassIndex?: number;
+}
+
 export interface LabelsManifest {
   modelVersion: string;
   labelsVersion: string;
+  backbone?: string;
   preprocessing: {
     inputShape: number[];
     dtype: string;
@@ -26,11 +36,75 @@ export interface LabelsManifest {
     resizeMode: string;
     outputActivation: string;
   };
+  calibration?: CalibrationConfig;
   classes: LabelClassEntry[];
 }
 
 const MIN_CONFIDENCE_THRESHOLD = 0.45;
+const DEFAULT_MAX_UNKNOWN_PROB = 0.35;
+const UNKNOWN_CLASS_ID = 'other_unknown';
 const TOP_K_RESULTS = 3;
+
+function softmaxWithTemperature(logits: Float32Array, temperature: number): Float32Array {
+  const safeT = Math.max(temperature, 1e-3);
+  let maxLogit = -Infinity;
+  for (let i = 0; i < logits.length; i++) {
+    const scaled = Number.isFinite(logits[i]) ? logits[i] / safeT : -Infinity;
+    if (scaled > maxLogit) {
+      maxLogit = scaled;
+    }
+  }
+  const exps = new Float32Array(logits.length);
+  let sumExp = 0;
+  for (let i = 0; i < logits.length; i++) {
+    const val = Number.isFinite(logits[i]) ? Math.exp(logits[i] / safeT - maxLogit) : 0;
+    exps[i] = val;
+    sumExp += val;
+  }
+  if (sumExp <= 0 || !Number.isFinite(sumExp)) {
+    return exps;
+  }
+  for (let i = 0; i < exps.length; i++) {
+    exps[i] /= sumExp;
+  }
+  return exps;
+}
+
+function computeFoodEnergy(logits: Float32Array, unknownIdx: number): number {
+  let maxLogit = -Infinity;
+  for (let i = 0; i < logits.length; i++) {
+    if (i === unknownIdx) continue;
+    if (Number.isFinite(logits[i]) && logits[i] > maxLogit) {
+      maxLogit = logits[i];
+    }
+  }
+  if (!Number.isFinite(maxLogit)) {
+    return Infinity;
+  }
+  let sumExp = 0;
+  for (let i = 0; i < logits.length; i++) {
+    if (i === unknownIdx) continue;
+    if (Number.isFinite(logits[i])) {
+      sumExp += Math.exp(logits[i] - maxLogit);
+    }
+  }
+  if (sumExp <= 0 || !Number.isFinite(sumExp)) {
+    return Infinity;
+  }
+  return -(maxLogit + Math.log(sumExp));
+}
+
+function argmax(values: Float32Array): number {
+  let bestIdx = 0;
+  let bestVal = -Infinity;
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] > bestVal) {
+      bestVal = values[i];
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
 
 function nowMs(): number {
   if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
@@ -53,8 +127,10 @@ function shapeElementCount(shape: number[]): number {
  * ĐỘNG CƠ ON-DEVICE TENSORFLOW LITE (TFLiteEngine)
  * ============================================================================
  *
- * Chạy phân loại 10 món Việt ngoại tuyến qua `react-native-fast-tflite` v3 (Nitro Modules)
- * dùng CPU delegate `[]`, model `assets/models/food_classifier.tflite` (MobileNetV3Large float16).
+ * Chạy phân loại món ăn ngoại tuyến qua `react-native-fast-tflite` v3 (Nitro Modules)
+ * dùng CPU delegate `[]`, model `assets/models/food_classifier.tflite` (float16 weights, float32 I/O).
+ * Hỗ trợ cả `outputActivation: "softmax"` (v1.0.0) và `"logits"` kèm Temperature Scaling +
+ * Free-Energy + `other_unknown` OOD rejection (v2.0.0).
  */
 export class TFLiteEngine implements IFoodClassifierEngine {
   readonly name = 'TensorFlow Lite (On-Device)';
@@ -229,7 +305,7 @@ export class TFLiteEngine implements IFoodClassifierEngine {
       );
     }
 
-    const probs = new Float32Array(new Float32Array(rawOut));
+    const rawValues = new Float32Array(new Float32Array(rawOut));
     const endToEndMs = roundMs(nowMs() - endToEndStart);
 
     console.log(
@@ -241,17 +317,87 @@ export class TFLiteEngine implements IFoodClassifierEngine {
       })
     );
 
-    // 3. Xếp hạng Top-K theo xác suất Softmax và áp cổng loại bỏ ảnh không phải món ăn
+    // 3. Chuyển đổi logits -> xác suất (Temperature Scaling) & tính Free-Energy OOD score
+    const cal = this.manifest.calibration;
+    const isLogits = this.manifest.preprocessing.outputActivation === 'logits';
+    const configuredUnknownIdx =
+      typeof cal?.unknownClassIndex === 'number' &&
+      cal.unknownClassIndex >= 0 &&
+      cal.unknownClassIndex < this.classes.length
+        ? cal.unknownClassIndex
+        : this.classes.findIndex((c) => c.id === UNKNOWN_CLASS_ID);
+
+    const probs = isLogits
+      ? softmaxWithTemperature(rawValues, cal?.temperature ?? 1.0)
+      : rawValues;
+    const energy = isLogits ? computeFoodEnergy(rawValues, configuredUnknownIdx) : null;
+    const unknownProb = configuredUnknownIdx >= 0 ? probs[configuredUnknownIdx] : 0;
+    const topOverallIdx = argmax(probs);
+
+    // Xếp hạng chỉ các lớp món ăn (không bao giờ trả về other_unknown cho người dùng)
     const ranked = this.classes
       .map((entry, idx) => ({
         entry,
         confidence: Number.isFinite(probs[idx]) ? probs[idx] : 0,
       }))
+      .filter(({ entry }) => entry.id !== UNKNOWN_CLASS_ID)
       .sort((a, b) => b.confidence - a.confidence);
 
-    if (ranked.length === 0 || ranked[0].confidence < MIN_CONFIDENCE_THRESHOLD) {
+    const top1Prob = ranked[0]?.confidence ?? 0;
+    const secondProb = ranked[1]?.confidence ?? 0;
+    const margin = top1Prob - secondProb;
+    const minConfidence = cal?.minConfidence ?? MIN_CONFIDENCE_THRESHOLD;
+    const maxUnknownProb = cal?.maxUnknownProb ?? DEFAULT_MAX_UNKNOWN_PROB;
+
+    console.log(
+      '[TFLiteEngine] ood:',
+      JSON.stringify({
+        top1Id: ranked[0]?.entry.id ?? null,
+        top1Prob: roundMs(top1Prob * 100) / 100,
+        secondProb: roundMs(secondProb * 100) / 100,
+        margin: roundMs(margin * 100) / 100,
+        unknownProb: roundMs(unknownProb * 100) / 100,
+        energy: energy !== null && Number.isFinite(energy) ? roundMs(energy) : null,
+        maxEnergy: typeof cal?.maxEnergy === 'number' ? cal.maxEnergy : null,
+      })
+    );
+
+    if (configuredUnknownIdx >= 0 && topOverallIdx === configuredUnknownIdx) {
       console.log(
-        `[TFLiteEngine] Độ tin cậy quá thấp (${ranked[0]?.confidence?.toFixed(4) ?? 0} < ${MIN_CONFIDENCE_THRESHOLD}), loại bỏ kết quả.`
+        `[TFLiteEngine] Từ chối OOD: lớp cao nhất là other_unknown (${unknownProb.toFixed(4)}).`
+      );
+      return [];
+    }
+
+    if (configuredUnknownIdx >= 0 && unknownProb >= maxUnknownProb) {
+      console.log(
+        `[TFLiteEngine] Từ chối OOD: xác suất other_unknown cao (${unknownProb.toFixed(4)} >= ${maxUnknownProb}).`
+      );
+      return [];
+    }
+
+    if (
+      energy !== null &&
+      typeof cal?.maxEnergy === 'number' &&
+      Number.isFinite(cal.maxEnergy) &&
+      energy > cal.maxEnergy
+    ) {
+      console.log(
+        `[TFLiteEngine] Từ chối OOD: Energy quá cao (${energy.toFixed(3)} > ${cal.maxEnergy}).`
+      );
+      return [];
+    }
+
+    if (ranked.length === 0 || top1Prob < minConfidence) {
+      console.log(
+        `[TFLiteEngine] Độ tin cậy quá thấp (${top1Prob.toFixed(4)} < ${minConfidence}), loại bỏ kết quả.`
+      );
+      return [];
+    }
+
+    if (typeof cal?.minMargin === 'number' && top1Prob < 0.65 && margin < cal.minMargin) {
+      console.log(
+        `[TFLiteEngine] Từ chối do mơ hồ: chênh lệch top1-top2 nhỏ (${margin.toFixed(4)} < ${cal.minMargin}).`
       );
       return [];
     }
