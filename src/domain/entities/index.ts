@@ -5,5 +5,6 @@ export * from './DailyGoals';
 export * from './DailySummary';
 export * from './RecognitionResult';
 export * from './IngredientAnalysis';
+export * from './FoodRecommendation';
 export * from './UserProfile';
 export * from './Session';

@@ -8,14 +8,15 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Platform,
-  Image,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme';
 import { useGoalStore, useAuthStore } from '../store';
 import { GUEST_USER_ID } from '../../domain/constants/defaultGoals';
+import { getBirthYearFromAge } from '../../domain/entities/UserProfile';
+import { useFoodRecommendations } from '../hooks/useFoodRecommendations';
+import { RecommendedMealsCard } from '../components/RecommendedMealsCard';
 import { notify } from '../utils/notify';
 
 type Gender = 'female' | 'male' | 'other';
@@ -23,10 +24,11 @@ type ActivityLevel = 'sedentary' | 'light' | 'moderate' | 'very_active';
 type GoalType = 'fat_loss' | 'maintenance' | 'muscle_gain';
 
 export function OnboardingScreen() {
-  const { user } = useAuthStore();
+  const { user, saveBodyMetrics } = useAuthStore();
   const { updateGoals } = useGoalStore();
 
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
+  const [isSaving, setIsSaving] = useState(false);
 
   // Step 1: Biological Indicators
   const [gender, setGender] = useState<Gender>('female');
@@ -112,6 +114,28 @@ export function OnboardingScreen() {
     };
   }, [gender, age, heightCm, weightKg, activityLevel, goal]);
 
+  const goals = {
+    calories: calculations.targetCalories,
+    protein: calculations.proteinGrams,
+    carbs: calculations.carbsGrams,
+    fat: calculations.fatGrams,
+    waterMl: calculations.waterMl,
+  };
+  const metrics = {
+    gender,
+    birthYear: getBirthYearFromAge(age),
+    heightCm,
+    weightKg,
+    targetWeightKg: goal === 'fat_loss' ? targetWeightKg : goal === 'maintenance' ? weightKg : undefined,
+    activityLevel,
+    goalType: goal,
+    dietPreference: undefined,
+    selectedDiets,
+    bmr: calculations.bmr,
+    tdee: calculations.tdee,
+  };
+  const recommendations = useFoodRecommendations('starter', { profile: metrics, goals }, currentStep === 4);
+
   const handleNext = () => {
     if (currentStep < 4) {
       setCurrentStep((prev) => (prev + 1) as 1 | 2 | 3 | 4);
@@ -128,37 +152,16 @@ export function OnboardingScreen() {
   };
 
   const handleCompleteSetup = async () => {
+    setIsSaving(true);
     try {
-      const bodyStats = {
-        gender,
-        age,
-        heightCm,
-        weightKg,
-        targetWeightKg,
-        activityLevel,
-        goal,
-        bmr: calculations.bmr,
-        tdee: calculations.tdee,
-        bmi: calculations.bmi,
-        selectedDiets,
-      };
-      await AsyncStorage.setItem('@nutrivision_user_body_stats', JSON.stringify(bodyStats));
-      await AsyncStorage.setItem('@nutrivision_has_completed_setup', 'true');
-      await updateGoals(
-        {
-          calories: calculations.targetCalories,
-          protein: calculations.proteinGrams,
-          carbs: calculations.carbsGrams,
-          fat: calculations.fatGrams,
-          waterMl: calculations.waterMl,
-        },
-        user?.id || GUEST_USER_ID
-      );
+      await updateGoals(goals, user?.id || GUEST_USER_ID);
+      if (!(await saveBodyMetrics(metrics))) throw new Error('Không thể lưu hồ sơ');
       notify.toast('Đã lưu kế hoạch dinh dưỡng thành công! 🎉');
       router.replace('/(tabs)');
     } catch {
-      await AsyncStorage.setItem('@nutrivision_has_completed_setup', 'true');
-      router.replace('/(tabs)');
+      notify.error('Lỗi', 'Không thể lưu kế hoạch dinh dưỡng lúc này.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -750,7 +753,8 @@ export function OnboardingScreen() {
                 {[
                   'Không kiêng',
                   'Ít tinh bột (Low-carb)',
-                  'Ăn chay / Thuần chay',
+                  'Ăn chay',
+                  'Thuần chay',
                   'Keto linh hoạt',
                   'Eat Clean Việt',
                 ].map((tag) => {
@@ -817,7 +821,9 @@ export function OnboardingScreen() {
                 </View>
                 <View style={styles.targetPill}>
                   <Text style={styles.targetPillText}>
-                    Đích: {targetWeightKg} kg (-0.5kg/tuần)
+                    {goal === 'fat_loss' ? `Giảm mỡ · Mục tiêu ${targetWeightKg} kg`
+                      : goal === 'maintenance' ? `Duy trì · ${weightKg} kg`
+                        : 'Tăng cơ · +250 kcal/ngày'}
                   </Text>
                 </View>
               </View>
@@ -865,40 +871,12 @@ export function OnboardingScreen() {
               </View>
             </View>
 
-            {/* Vietnamese Dish Preview Inspiration */}
-            <View style={styles.mealInspirationCard}>
-              <View style={styles.mealInspirationHeader}>
-                <Text style={styles.mealInspirationTitle}>Gợi ý món phù hợp hôm nay</Text>
-                <View style={styles.aiBadgePill}>
-                  <Text style={styles.aiBadgeText}>AI Đề xuất</Text>
-                </View>
-              </View>
-
-              <View style={styles.dishRow}>
-                <Image
-                  source={require('../../../assets/images/onboarding/dish_pho_bo_tai.png')}
-                  style={styles.dishThumbImg}
-                  resizeMode="cover"
-                />
-                <View style={{ flex: 1, marginLeft: 12 }}>
-                  <Text style={styles.dishName}>Phở Bò Tái Nạc</Text>
-                  <Text style={styles.dishMeta}>520 kcal • 38g Đạm • Cân bằng</Text>
-                </View>
-                <Ionicons name="checkmark-circle" size={18} color={COLORS.primary} />
-              </View>
-
-              <View style={[styles.dishRow, { marginTop: 10 }]}>
-                <Image
-                  source={require('../../../assets/images/onboarding/dish_goicuon.png')}
-                  style={styles.dishThumbImg}
-                  resizeMode="cover"
-                />
-                <View style={{ flex: 1, marginLeft: 12 }}>
-                  <Text style={styles.dishName}>Gỏi Cuốn Tôm Thịt (3 cuộn)</Text>
-                  <Text style={styles.dishMeta}>310 kcal • 19g Đạm • Ít chất béo</Text>
-                </View>
-                <Ionicons name="checkmark-circle" size={18} color={COLORS.primary} />
-              </View>
+            <View style={styles.recommendations}>
+              <RecommendedMealsCard
+                meals={recommendations.data ?? []}
+                isLoading={recommendations.isPending}
+                hasError={recommendations.isError}
+              />
             </View>
 
             {/* Quick Tip Card */}
@@ -913,8 +891,8 @@ export function OnboardingScreen() {
             </View>
 
             {/* CTA Final */}
-            <TouchableOpacity style={styles.primaryCtaBtn} onPress={handleCompleteSetup}>
-              <Text style={styles.primaryCtaText}>Vào Trang Chủ & Bắt Đầu Ngay</Text>
+            <TouchableOpacity style={styles.primaryCtaBtn} disabled={isSaving} onPress={handleCompleteSetup}>
+              <Text style={styles.primaryCtaText}>{isSaving ? 'Đang lưu kế hoạch…' : 'Vào Trang Chủ & Bắt Đầu Ngay'}</Text>
               <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
@@ -1563,58 +1541,8 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     textAlign: 'center',
   },
-  mealInspirationCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    padding: 16,
+  recommendations: {
     marginBottom: 14,
-  },
-  mealInspirationHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  mealInspirationTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  aiBadgePill: {
-    backgroundColor: COLORS.neonMintLight,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  aiBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
-  },
-  dishRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.borderLight,
-    padding: 10,
-    borderRadius: 10,
-  },
-  dishThumbImg: {
-    width: 44,
-    height: 44,
-    borderRadius: 8,
-    backgroundColor: '#E5E7EB',
-  },
-  dishName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  dishMeta: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    marginTop: 1,
   },
   quickTipCard: {
     backgroundColor: '#F0FDF4',

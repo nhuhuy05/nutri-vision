@@ -33,14 +33,19 @@ export function FoodReviewScreen() {
     photoUri?: string;
     suggestedGrams?: string;
     foodJson?: string;
+    defaultMealType?: string;
+    date?: string;
   }>();
   const { user } = useAuthStore();
   const { selectedDate } = useUIStore();
-  const { addMeal } = useDiary(selectedDate);
+  const logDate = params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date) ? params.date : selectedDate;
+  const { addMeal } = useDiary(logDate);
 
   const [food, setFood] = useState<FoodItem | null>(null);
   const [currentGrams, setCurrentGrams] = useState<number>(100);
-  const [selectedMealType, setSelectedMealType] = useState<MealType>('lunch');
+  const [selectedMealType, setSelectedMealType] = useState<MealType>(
+    () => MEAL_TYPES.find(({ type }) => type === params.defaultMealType)?.type ?? 'lunch',
+  );
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -88,7 +93,7 @@ export function FoodReviewScreen() {
     if (!food || !food.servingWeightGrams || food.servingWeightGrams <= 0) {
       return 1.0;
     }
-    return Math.round((currentGrams / food.servingWeightGrams) * 100) / 100;
+    return currentGrams / food.servingWeightGrams;
   }, [currentGrams, food]);
 
   const calculatedNutrition = useMemo(() => {
@@ -114,11 +119,12 @@ export function FoodReviewScreen() {
       await addMeal({
         id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
         userId: user?.id || GUEST_USER_ID,
-        date: selectedDate,
+        date: logDate,
         mealType: selectedMealType,
         foodId: food.id,
         foodName: food.name,
         portionMultiplier,
+        weightGrams: currentGrams,
         calories: calculatedNutrition.calories,
         protein: calculatedNutrition.protein,
         carbs: calculatedNutrition.carbs,
@@ -226,7 +232,7 @@ export function FoodReviewScreen() {
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <Text style={[styles.sectionTitle, { color: colors.text }]}>Điều chỉnh khẩu phần ăn</Text>
         <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
-          Quy đổi: <Text style={{ fontWeight: '700', color: colors.text }}>{portionMultiplier}x</Text> khẩu phần tiêu chuẩn ({food.servingWeightGrams}g)
+          Quy đổi: <Text style={{ fontWeight: '700', color: colors.text }}>{Number(portionMultiplier.toFixed(2))}x</Text> khẩu phần tiêu chuẩn ({food.servingWeightGrams}g)
         </Text>
 
         <PortionSlider

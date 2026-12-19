@@ -12,6 +12,7 @@ export function toMealLogEntity(row: MealLogRow): MealLog {
     foodId: row.foodId,
     foodName: row.foodName,
     portionMultiplier: row.portionMultiplier,
+    weightGrams: row.weightGrams,
     calories: row.calories,
     protein: row.protein,
     carbs: row.carbs,
@@ -19,6 +20,7 @@ export function toMealLogEntity(row: MealLogRow): MealLog {
     photoUri: row.photoUri || undefined,
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : undefined,
+    deletedAt: row.deletedAt ? new Date(row.deletedAt).toISOString() : undefined,
     synced: Boolean(row.synced),
   };
 }
@@ -32,11 +34,15 @@ export function toMealLogInsertData(log: MealLog): MealLogInsertData {
     foodId: log.foodId,
     foodName: log.foodName,
     portionMultiplier: log.portionMultiplier,
+    weightGrams: log.weightGrams,
     calories: log.calories,
     protein: log.protein,
     carbs: log.carbs,
     fat: log.fat,
     photoUri: log.photoUri ?? null,
+    createdAt: Date.parse(log.createdAt) || undefined,
+    updatedAt: log.updatedAt ? Date.parse(log.updatedAt) : undefined,
+    deletedAt: log.deletedAt ? Date.parse(log.deletedAt) : null,
     synced: log.synced,
   };
 }
@@ -57,6 +63,8 @@ export function toRemoteMealLogDTO(entity: MealLog): RemoteMealLogDTO {
     photo_uri: entity.photoUri ?? null,
     created_at: entity.createdAt,
     updated_at: entity.updatedAt ?? null,
+    deleted_at: entity.deletedAt ?? null,
+    weight_grams: entity.weightGrams,
   };
 }
 
@@ -69,6 +77,7 @@ export function fromRemoteToMealLogEntity(remote: RemoteMealLogDTO): MealLog {
     foodId: remote.food_id,
     foodName: remote.food_name,
     portionMultiplier: remote.portion_multiplier,
+    weightGrams: remote.weight_grams,
     calories: remote.calories,
     protein: remote.protein,
     carbs: remote.carbs,
@@ -76,6 +85,7 @@ export function fromRemoteToMealLogEntity(remote: RemoteMealLogDTO): MealLog {
     photoUri: remote.photo_uri || undefined,
     createdAt: remote.created_at,
     updatedAt: remote.updated_at || undefined,
+    deletedAt: remote.deleted_at || undefined,
     synced: true,
   };
 }

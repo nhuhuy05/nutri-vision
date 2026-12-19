@@ -9,7 +9,11 @@ import {
 } from '../../di/container';
 import { queryClient } from '../query/queryClient';
 import { queryKeys } from '../query/queryKeys';
-import { useAuthStore } from './authStore';
+import { migrateGuestDataIfNeeded, useAuthStore } from './authStore';
+import { useGoalStore } from './goalStore';
+import { useWaterStore } from './waterStore';
+import { getTodayLocalString } from './uiStore';
+import { registerSyncTriggerHandlers } from './syncTrigger';
 import { GUEST_USER_ID } from '../../domain/constants/defaultGoals';
 
 interface SyncState {
@@ -26,148 +30,155 @@ interface SyncState {
 }
 
 let isAutoSyncInitialized = false;
+let inFlight: Promise<boolean> | null = null;
+let rerun = false;
 
-export const useSyncStore = create<SyncState>((set, get) => ({
-  pendingCount: 0,
-  isSyncing: false,
-  isOnline: true,
-  lastSyncedAt: null,
-  error: null,
+export const useSyncStore = create<SyncState>((set, get) => {
+  registerSyncTriggerHandlers({
+    syncNow: () => get().syncNow(),
+    autoSyncIfOnline: () => get().autoSyncIfOnline(),
+  });
 
-  checkOnlineStatus: async () => {
-    try {
-      const online = await networkInfo.isConnected();
-      set({ isOnline: online });
-      return online;
-    } catch {
-      set({ isOnline: false });
-      return false;
-    }
-  },
+  return {
+    pendingCount: 0,
+    isSyncing: false,
+    isOnline: true,
+    lastSyncedAt: null,
+    error: null,
 
-  refreshPendingCount: async () => {
-    try {
-      const result = await getPendingSyncCountUseCase.execute();
-      if (result.success) {
-        set({ pendingCount: result.data });
-      }
-    } catch (e) {
-      console.warn('Error refreshing pending sync count:', e);
-    }
-  },
-
-  syncNow: async () => {
-    if (get().isSyncing) return false;
-    set({ isSyncing: true, error: null });
-
-    try {
-      // 1. Đẩy dữ liệu nhật ký đang chờ từ SQLite cục bộ lên Supabase
-      const pushResult = await syncPendingMealLogsUseCase.execute();
-
-      // 2. Kéo dữ liệu mới nhất từ Supabase về SQLite nếu đã đăng nhập tài khoản
-      const currentUserId = useAuthStore.getState().user?.id;
-      if (currentUserId && currentUserId !== GUEST_USER_ID) {
-        try {
-          await pullRemoteChangesUseCase.execute(currentUserId);
-        } catch (pullErr) {
-          console.warn('[Sync] Pull remote changes error:', pullErr);
-        }
-      }
-
-      if (pushResult.success) {
-        set({
-          isSyncing: false,
-          pendingCount: pushResult.data.pendingCount,
-          lastSyncedAt: new Date().toISOString(),
-        });
-
-        // Invalidate React Query cache để cập nhật giao diện tự động
-        await queryClient.invalidateQueries({ queryKey: queryKeys.mealLogs.all });
-        await queryClient.invalidateQueries({ queryKey: ['summary'] });
-        await queryClient.invalidateQueries({ queryKey: ['report'] });
-        return true;
-      } else {
-        set({
-          isSyncing: false,
-          error: pushResult.error.message,
-        });
+    checkOnlineStatus: async () => {
+      try {
+        const online = await networkInfo.isConnected();
+        set({ isOnline: online });
+        return online;
+      } catch {
+        set({ isOnline: false });
         return false;
       }
-    } catch (e) {
-      set({
-        isSyncing: false,
-        error: e instanceof Error ? e.message : 'Lỗi đồng bộ dữ liệu',
-      });
-      return false;
-    }
-  },
+    },
 
-  autoSyncIfOnline: async () => {
-    const isOnline = await get().checkOnlineStatus();
-    if (isOnline && !get().isSyncing) {
-      await get().refreshPendingCount();
-      if (get().pendingCount > 0) {
-        return get().syncNow();
-      }
-    }
-    return false;
-  },
-
-  initAutoSync: () => {
-    if (isAutoSyncInitialized) return;
-    isAutoSyncInitialized = true;
-
-    // 1. Kiểm tra và tự động đồng bộ ngay khi ứng dụng khởi chạy
-    void (async () => {
-      const isOnline = await get().checkOnlineStatus();
-      await get().refreshPendingCount();
-      if (isOnline && (get().pendingCount > 0 || useAuthStore.getState().isAuthenticated)) {
-        console.log('[AutoSync] Tự động đồng bộ khi khởi chạy ứng dụng...');
-        void get().syncNow();
-      }
-    })();
-
-    // 2. Tự động đồng bộ ngay khi thiết bị có kết nối mạng (Internet reconnected)
-    try {
-      Network.addNetworkStateListener(async (state) => {
-        const isConnected = Boolean(state.isConnected && state.isInternetReachable !== false);
-        const wasOffline = !get().isOnline;
-        set({ isOnline: isConnected });
-
-        if (isConnected && wasOffline) {
-          console.log('[AutoSync] Phát hiện có kết nối Internet -> Tự động đồng bộ ngay!');
-          await get().refreshPendingCount();
-          void get().syncNow();
+    refreshPendingCount: async () => {
+      try {
+        const currentUserId = useAuthStore.getState().user?.id;
+        const result = await getPendingSyncCountUseCase.execute(currentUserId);
+        if (result.success && currentUserId === useAuthStore.getState().user?.id) {
+          set({ pendingCount: result.data });
         }
-      });
-    } catch (e) {
-      console.warn('[AutoSync] Không thể đăng ký listener mạng:', e);
-    }
+      } catch (e) {
+        console.warn('Error refreshing pending sync count:', e);
+      }
+    },
 
-    // 3. Tự động đồng bộ khi người dùng mở lại app (Foreground / Active)
-    AppState.addEventListener('change', async (nextState: AppStateStatus) => {
-      if (nextState === 'active') {
-        const isOnline = await get().checkOnlineStatus();
-        if (isOnline) {
-          await get().refreshPendingCount();
-          if (get().pendingCount > 0 && !get().isSyncing) {
-            console.log('[AutoSync] Ứng dụng hoạt động trở lại -> Tự động đồng bộ!');
+    syncNow: () => {
+      if (inFlight) {
+        rerun = true;
+        return inFlight;
+      }
+      const userId = useAuthStore.getState().user?.id;
+      if (!userId || userId === GUEST_USER_ID) {
+        set({ pendingCount: 0, lastSyncedAt: null, error: null });
+        return Promise.resolve(false);
+      }
+      set({ isSyncing: true, error: null });
+      const isCurrentUser = () => useAuthStore.getState().user?.id === userId;
+      inFlight = (async () => {
+        try {
+          if (!(await get().checkOnlineStatus()) || !isCurrentUser()) return false;
+          await migrateGuestDataIfNeeded(userId);
+          if (!isCurrentUser()) return false;
+          const push = await syncPendingMealLogsUseCase.execute(userId);
+          if (!isCurrentUser()) return false;
+          const pull = await pullRemoteChangesUseCase.execute(userId);
+          if (!isCurrentUser()) return false;
+
+          await Promise.all([
+            useAuthStore.getState().refreshProfile(),
+            useGoalStore.getState().loadGoals(userId),
+            useWaterStore.getState().loadWater(userId, getTodayLocalString()),
+            queryClient.invalidateQueries({ queryKey: queryKeys.mealLogs.all }),
+            queryClient.invalidateQueries({ queryKey: ['summary'] }),
+            queryClient.invalidateQueries({ queryKey: ['report'] }),
+            get().refreshPendingCount(),
+          ]);
+          if (!isCurrentUser()) return false;
+          if (!push.success) throw new Error(push.error.message);
+          if (!pull.success) throw new Error(pull.error.message);
+          set({ lastSyncedAt: new Date().toISOString() });
+          return true;
+        } catch (e) {
+          if (isCurrentUser()) set({ error: e instanceof Error ? e.message : 'Lỗi đồng bộ dữ liệu' });
+          return false;
+        } finally {
+          inFlight = null;
+          set({ isSyncing: false });
+          if (rerun) {
+            rerun = false;
             void get().syncNow();
           }
         }
-      }
-    });
+      })();
+      return inFlight;
+    },
 
-    // 4. Kiểm tra định kỳ ngầm mỗi 45 giây để đảm bảo không bỏ sót dữ liệu
-    setInterval(async () => {
+    autoSyncIfOnline: async () => {
       const isOnline = await get().checkOnlineStatus();
-      if (isOnline && !get().isSyncing) {
+      if (isOnline) {
         await get().refreshPendingCount();
         if (get().pendingCount > 0) {
-          console.log('[AutoSync] Kiểm tra định kỳ: Có dữ liệu mới -> Tự động đồng bộ!');
-          void get().syncNow();
+          return get().syncNow();
         }
       }
-    }, 45000);
-  },
-}));
+      return false;
+    },
+
+    initAutoSync: () => {
+      if (isAutoSyncInitialized) return;
+      isAutoSyncInitialized = true;
+
+      void (async () => {
+        const isOnline = await get().checkOnlineStatus();
+        await get().refreshPendingCount();
+        if (isOnline && (get().pendingCount > 0 || useAuthStore.getState().isAuthenticated)) {
+          void get().syncNow();
+        }
+      })();
+
+      try {
+        Network.addNetworkStateListener(async (state) => {
+          const isConnected = Boolean(state.isConnected && state.isInternetReachable !== false);
+          const wasOffline = !get().isOnline;
+          set({ isOnline: isConnected });
+
+          if (isConnected && wasOffline) {
+            await get().refreshPendingCount();
+            void get().syncNow();
+          }
+        });
+      } catch (e) {
+        console.warn('[AutoSync] Không thể đăng ký listener mạng:', e);
+      }
+
+      AppState.addEventListener('change', async (nextState: AppStateStatus) => {
+        if (nextState === 'active') {
+          const isOnline = await get().checkOnlineStatus();
+          if (isOnline) {
+            await get().refreshPendingCount();
+            if (
+              (get().pendingCount > 0 || useAuthStore.getState().isAuthenticated) &&
+              !get().isSyncing
+            ) {
+              void get().syncNow();
+            }
+          }
+        }
+      });
+
+      setInterval(async () => {
+        const isOnline = await get().checkOnlineStatus();
+        if (isOnline && !get().isSyncing && useAuthStore.getState().isAuthenticated) {
+          void get().syncNow();
+        }
+      }, 45000);
+    },
+  };
+});

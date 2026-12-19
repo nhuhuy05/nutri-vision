@@ -6,10 +6,13 @@ import {
   deleteMealLogUseCase,
 } from '../../di/container';
 import { MealLog } from '../../domain/entities/MealLog';
+import { GUEST_USER_ID } from '../../domain/constants/defaultGoals';
+import { useAuthStore } from '../store/authStore';
 import { useSyncStore } from '../store/syncStore';
 
 export function useDiary(date: string) {
   const queryClient = useQueryClient();
+  const userId = useAuthStore((state) => state.user?.id ?? GUEST_USER_ID);
 
   const {
     data: logs = [],
@@ -17,9 +20,10 @@ export function useDiary(date: string) {
     error,
     refetch,
   } = useQuery({
-    queryKey: queryKeys.mealLogs.byDate(date),
+    queryKey: queryKeys.mealLogs.byDate(date, userId),
+    networkMode: 'always',
     queryFn: async () => {
-      const result = await getMealLogsByDateUseCase.execute(date);
+      const result = await getMealLogsByDateUseCase.execute(date, userId);
       if (!result.success) {
         throw new Error(result.error.message);
       }
@@ -28,6 +32,7 @@ export function useDiary(date: string) {
   });
 
   const addMealMutation = useMutation({
+    networkMode: 'always',
     mutationFn: async (log: MealLog) => {
       const result = await saveMealLogUseCase.execute(log);
       if (!result.success) {
@@ -44,8 +49,9 @@ export function useDiary(date: string) {
   });
 
   const deleteMealMutation = useMutation({
+    networkMode: 'always',
     mutationFn: async (id: string) => {
-      const result = await deleteMealLogUseCase.execute(id);
+      const result = await deleteMealLogUseCase.execute(id, userId);
       if (!result.success) {
         throw new Error(result.error.message);
       }

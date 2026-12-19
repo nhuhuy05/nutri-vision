@@ -1,5 +1,6 @@
-import { eq, and, sql, isNull } from 'drizzle-orm';
+import { eq, and, sql, isNull, lte } from 'drizzle-orm';
 import { getDrizzleDb, schema } from './db/connection';
+import { WaterLogRow, WaterLogInsertRow } from '../../dto/local';
 import { GUEST_USER_ID } from '../../../domain/constants/defaultGoals';
 
 export class WaterLocalDataSource {
@@ -28,7 +29,6 @@ export class WaterLocalDataSource {
     const nowMs = Date.now();
     const targetUserId = userId || GUEST_USER_ID;
 
-    // Đảm bảo user profile tồn tại trong SQLite để thỏa mãn khóa ngoại
     await db
       .insert(schema.userProfiles)
       .values({
@@ -68,7 +68,7 @@ export class WaterLocalDataSource {
       .update(schema.waterLogs)
       .set({
         deletedAt: nowMs,
-        updatedAt: nowMs,
+        updatedAt: sql`MAX(${schema.waterLogs.updatedAt} + 1, ${nowMs})`,
         synced: 0,
       })
       .where(
@@ -79,5 +79,53 @@ export class WaterLocalDataSource {
         )
       );
   }
-}
 
+  async getPendingSync(userId: string): Promise<WaterLogRow[]> {
+    const db = await getDrizzleDb();
+    return db
+      .select()
+      .from(schema.waterLogs)
+      .where(
+        and(
+          eq(schema.waterLogs.userId, userId),
+          eq(schema.waterLogs.synced, 0)
+        )
+      );
+  }
+
+  async upsertFromRemote(row: WaterLogInsertRow): Promise<void> {
+    const db = await getDrizzleDb();
+    const nowMs = Date.now();
+
+    await db
+      .insert(schema.userProfiles)
+      .values({
+        id: row.userId,
+        isGuest: 0,
+        name: 'Người dùng NutriVision',
+        createdAt: nowMs,
+        updatedAt: nowMs,
+        synced: 1,
+      })
+      .onConflictDoNothing();
+
+    await db
+      .insert(schema.waterLogs)
+      .values({
+        ...row,
+        synced: 1,
+      })
+      .onConflictDoUpdate({
+        target: schema.waterLogs.id,
+        setWhere: lte(schema.waterLogs.updatedAt, row.updatedAt),
+        set: {
+          date: row.date,
+          amountMl: row.amountMl,
+          recordedAt: row.recordedAt,
+          updatedAt: row.updatedAt,
+          deletedAt: row.deletedAt ?? null,
+          synced: 1,
+        },
+      });
+  }
+}

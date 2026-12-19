@@ -17,18 +17,14 @@ import { RecognitionResult } from '../../domain/entities/RecognitionResult';
 import { MealType } from '../../domain/entities/MealType';
 import { GUEST_USER_ID } from '../../domain/constants/defaultGoals';
 import { NutritionCalculator } from '../../domain/services/NutritionCalculator';
-import {
-  useRecognize,
-  useIngredientAnalysis,
-  useDailySummary,
-  useDiary,
-} from '../hooks';
-import {
-  ScanOverlay,
-  IngredientBreakdownCard,
-  RecipeSuggestionList,
-} from '../components';
+import { useRecognize } from '../hooks/useRecognize';
+import { useDiary } from '../hooks/useDiary';
+import { useDailySummary } from '../hooks/useDailySummary';
+import { useIngredientAnalysis } from '../hooks/useIngredientAnalysis';
 import { useAuthStore, useUIStore } from '../store';
+import { ScanOverlay } from '../components/ScanOverlay';
+import { IngredientBreakdownCard } from '../components/IngredientBreakdownCard';
+import { RecipeSuggestionList } from '../components/RecipeSuggestionList';
 import { networkInfo } from '../../di/container';
 import { notify } from '../utils/notify';
 
@@ -149,7 +145,7 @@ export function ScanScreen() {
           mediaTypes: ['images'],
           quality: 0.85,
           allowsEditing: true,
-          aspect: scanMode === 'quick' ? [1, 1] : [4, 3],
+          aspect: [1, 1],
           base64: true,
         };
 
@@ -165,17 +161,10 @@ export function ScanScreen() {
           setSelectedImage(asset.uri);
           setSelectedBase64(asset.base64 ?? null);
           setSelectedMimeType(mimeType);
-
-          if (scanMode === 'vision') {
-            if (asset.base64) {
-              await runVisionAnalysis(asset.base64, mimeType);
-            } else {
-              notify.error(
-                'Lỗi đọc ảnh',
-                'Không lấy được dữ liệu ảnh để gửi AI phân tích. Vui lòng thử lại.'
-              );
-            }
+          if (scanMode === 'vision' && asset.base64) {
+            await runVisionAnalysis(asset.base64, mimeType);
           } else {
+            if (scanMode === 'vision') setScanMode('quick');
             await recognize(asset.uri);
           }
         }

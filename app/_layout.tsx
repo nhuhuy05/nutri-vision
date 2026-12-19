@@ -7,7 +7,11 @@ import { getDatabase } from '@/data/datasources/local/db/connection';
 import { COLORS } from '@/presentation/theme';
 import { queryClient } from '@/presentation/query';
 import { useAuthStore } from '@/presentation/store/authStore';
+import { useGoalStore } from '@/presentation/store/goalStore';
 import { useSyncStore } from '@/presentation/store/syncStore';
+import { useWaterStore } from '@/presentation/store/waterStore';
+import { getTodayLocalString } from '@/presentation/store/uiStore';
+import { GUEST_USER_ID } from '@/domain/constants/defaultGoals';
 import { NotificationProvider } from '@/presentation/components';
 
 export default function RootLayout() {
@@ -21,6 +25,11 @@ export default function RootLayout() {
       try {
         await getDatabase();
         await useAuthStore.getState().checkSession();
+        const activeUserId = useAuthStore.getState().user?.id || GUEST_USER_ID;
+        await Promise.all([
+          useGoalStore.getState().loadGoals(activeUserId),
+          useWaterStore.getState().loadWater(activeUserId, getTodayLocalString()),
+        ]);
         // Khởi tạo tiến trình tự động đồng bộ khi có kết nối Internet
         useSyncStore.getState().initAutoSync();
         if (isMounted) {

@@ -5,7 +5,7 @@ import { Failure } from '../../common/Failure';
 export class DeleteMealLogUseCase {
   constructor(private mealLogRepo: IMealLogRepository) {}
 
-  async execute(id: string): Promise<Result<void, Failure>> {
-    return this.mealLogRepo.deleteMealLog(id);
+  async execute(id: string, userId: string): Promise<Result<void, Failure>> {
+    return this.mealLogRepo.deleteMealLog(id, userId);
   }
 }

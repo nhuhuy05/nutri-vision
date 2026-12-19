@@ -19,54 +19,45 @@ export class MealLogRepositoryImpl implements IMealLogRepository {
     }
   }
 
-  async getMealLogsByDate(date: string): Promise<Result<MealLog[], Failure>> {
+  async getMealLogsByDate(date: string, userId: string): Promise<Result<MealLog[], Failure>> {
     try {
-      const rows = await this.localDataSource.getByDate(date);
+      const rows = await this.localDataSource.getByDate(date, userId);
       return ok(rows.map(toMealLogEntity));
     } catch (e) {
       return fail(ErrorMapper.toFailure(e));
     }
   }
 
-  async getAllMealLogs(): Promise<Result<MealLog[], Failure>> {
+  async getAllMealLogs(userId: string): Promise<Result<MealLog[], Failure>> {
     try {
-      const rows = await this.localDataSource.getAll();
+      const rows = await this.localDataSource.getAll(userId);
       return ok(rows.map(toMealLogEntity));
     } catch (e) {
       return fail(ErrorMapper.toFailure(e));
     }
   }
 
-  async deleteMealLog(id: string): Promise<Result<void, Failure>> {
+  async deleteMealLog(id: string, userId: string): Promise<Result<void, Failure>> {
     try {
-      await this.localDataSource.softDelete(id);
+      await this.localDataSource.softDelete(id, userId);
       return ok(undefined);
     } catch (e) {
       return fail(ErrorMapper.toFailure(e));
     }
   }
 
-  async getPendingSyncLogs(): Promise<Result<MealLog[], Failure>> {
+  async getPendingSyncLogs(userId: string): Promise<Result<MealLog[], Failure>> {
     try {
-      const rows = await this.localDataSource.getPendingSync();
+      const rows = await this.localDataSource.getPendingSync(userId);
       return ok(rows.map(toMealLogEntity));
     } catch (e) {
       return fail(ErrorMapper.toFailure(e));
     }
   }
 
-  async markLogAsSynced(id: string): Promise<Result<void, Failure>> {
+  async migrateGuestLogs(targetUserId: string, adoptGuestGoals: boolean): Promise<Result<number, Failure>> {
     try {
-      await this.localDataSource.markAsSynced(id);
-      return ok(undefined);
-    } catch (e) {
-      return fail(ErrorMapper.toFailure(e));
-    }
-  }
-
-  async migrateGuestLogs(targetUserId: string): Promise<Result<number, Failure>> {
-    try {
-      const count = await this.localDataSource.migrateGuestLogs(targetUserId);
+      const count = await this.localDataSource.migrateGuestLogs(targetUserId, adoptGuestGoals);
       return ok(count);
     } catch (e) {
       return fail(ErrorMapper.toFailure(e));

@@ -4,17 +4,21 @@ import { MealLogLocalDataSource } from '../data/datasources/local/MealLogLocalDa
 import { GoalLocalDataSource } from '../data/datasources/local/GoalLocalDataSource';
 import { SyncMetaLocalDataSource } from '../data/datasources/local/SyncMetaLocalDataSource';
 import { WaterLocalDataSource } from '../data/datasources/local/WaterLocalDataSource';
+import { ProfileLocalDataSource } from '../data/datasources/local/ProfileLocalDataSource';
 
 // Remote DataSources
 import { MealLogRemoteDataSource } from '../data/datasources/remote/MealLogRemoteDataSource';
 import { AuthRemoteDataSource } from '../data/datasources/remote/AuthRemoteDataSource';
 import { ProfileRemoteDataSource } from '../data/datasources/remote/ProfileRemoteDataSource';
+import { GoalRemoteDataSource } from '../data/datasources/remote/GoalRemoteDataSource';
+import { WaterRemoteDataSource } from '../data/datasources/remote/WaterRemoteDataSource';
 
 // AI DataSources
 import { GeminiVisionEngine } from '../data/datasources/ai/engines/GeminiVisionEngine';
 import { TFLiteEngine } from '../data/datasources/ai/engines/TFLiteEngine';
 import { RecognitionStrategy } from '../data/datasources/ai/RecognitionStrategy';
 import { GeminiVisionDataSource } from '../data/datasources/ai/GeminiVisionDataSource';
+import { FoodRecommenderEngine } from '../data/datasources/ai/engines/FoodRecommenderEngine';
 
 // Infrastructure
 import { NetworkInfo } from '../data/infrastructure/NetworkInfo';
@@ -29,6 +33,7 @@ import { ProfileRepositoryImpl } from '../data/repositories/ProfileRepositoryImp
 import { SyncRepositoryImpl } from '../data/repositories/SyncRepositoryImpl';
 import { FoodRecognitionRepositoryImpl } from '../data/repositories/FoodRecognitionRepositoryImpl';
 import { IngredientAnalysisRepositoryImpl } from '../data/repositories/IngredientAnalysisRepositoryImpl';
+import { FoodRecommendationRepositoryImpl } from '../data/repositories/FoodRecommendationRepositoryImpl';
 
 // Use Cases
 import { GetAllFoodsUseCase } from '../domain/usecases/food/GetAllFoodsUseCase';
@@ -42,6 +47,7 @@ import { GetDailySummaryUseCase } from '../domain/usecases/summary/GetDailySumma
 import { GetWeeklyReportUseCase } from '../domain/usecases/report/GetWeeklyReportUseCase';
 import { GetNutritionReportUseCase } from '../domain/usecases/report/GetNutritionReportUseCase';
 import { RecognizeDishUseCase } from '../domain/usecases/recognition/RecognizeDishUseCase';
+import { GetFoodRecommendationsUseCase } from '../domain/usecases/recognition/GetFoodRecommendationsUseCase';
 import { AnalyzeIngredientsUseCase } from '../domain/usecases/recognition/AnalyzeIngredientsUseCase';
 import { SuggestRecipesFromIngredientsUseCase } from '../domain/usecases/recognition/SuggestRecipesFromIngredientsUseCase';
 import { GetDailyGoalsUseCase } from '../domain/usecases/goals/GetDailyGoalsUseCase';
@@ -67,10 +73,13 @@ export const mealLogLocalDataSource = new MealLogLocalDataSource();
 export const goalLocalDataSource = new GoalLocalDataSource();
 export const syncMetaLocalDataSource = new SyncMetaLocalDataSource();
 export const waterLocalDataSource = new WaterLocalDataSource();
+const profileLocalDataSource = new ProfileLocalDataSource();
 
 export const mealLogRemoteDataSource = new MealLogRemoteDataSource();
 export const authRemoteDataSource = new AuthRemoteDataSource();
 export const profileRemoteDataSource = new ProfileRemoteDataSource();
+const goalRemoteDataSource = new GoalRemoteDataSource();
+const waterRemoteDataSource = new WaterRemoteDataSource();
 
 export const networkInfo = new NetworkInfo();
 export const geminiVisionEngine = new GeminiVisionEngine();
@@ -88,11 +97,17 @@ export const mealLogRepository = new MealLogRepositoryImpl(mealLogLocalDataSourc
 export const goalRepository = new GoalRepositoryImpl(goalLocalDataSource);
 export const waterRepository = new WaterRepositoryImpl(waterLocalDataSource);
 export const authRepository = new AuthRepositoryImpl(authRemoteDataSource);
-export const profileRepository = new ProfileRepositoryImpl(profileRemoteDataSource);
+export const profileRepository = new ProfileRepositoryImpl(profileLocalDataSource, profileRemoteDataSource);
 export const syncRepository = new SyncRepositoryImpl(
   mealLogLocalDataSource,
   mealLogRemoteDataSource,
-  syncMetaLocalDataSource
+  syncMetaLocalDataSource,
+  profileLocalDataSource,
+  profileRemoteDataSource,
+  goalLocalDataSource,
+  goalRemoteDataSource,
+  waterLocalDataSource,
+  waterRemoteDataSource,
 );
 export const foodRecognitionRepository = new FoodRecognitionRepositoryImpl(
   recognitionStrategy,
@@ -116,6 +131,9 @@ export const getDailySummaryUseCase = new GetDailySummaryUseCase(mealLogReposito
 export const getWeeklyReportUseCase = new GetWeeklyReportUseCase(mealLogRepository);
 export const getNutritionReportUseCase = new GetNutritionReportUseCase(mealLogRepository);
 export const recognizeDishUseCase = new RecognizeDishUseCase(foodRecognitionRepository);
+export const getFoodRecommendationsUseCase = new GetFoodRecommendationsUseCase(
+  new FoodRecommendationRepositoryImpl(foodRepository, new FoodRecommenderEngine()),
+);
 export const analyzeIngredientsUseCase = new AnalyzeIngredientsUseCase(
   ingredientAnalysisRepository
 );
@@ -129,7 +147,7 @@ export const signUpUseCase = new SignUpUseCase(authRepository);
 export const signInUseCase = new SignInUseCase(authRepository);
 export const signOutUseCase = new SignOutUseCase(authRepository);
 export const resetPasswordUseCase = new ResetPasswordUseCase(authRepository);
-export const migrateGuestDataUseCase = new MigrateGuestDataUseCase(mealLogRepository);
+export const migrateGuestDataUseCase = new MigrateGuestDataUseCase(mealLogRepository, profileRepository);
 export const getCurrentSessionUseCase = new GetCurrentSessionUseCase(authRepository);
 export const getProfileUseCase = new GetProfileUseCase(profileRepository);
 export const updateProfileUseCase = new UpdateProfileUseCase(profileRepository);

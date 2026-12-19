@@ -1,8 +1,26 @@
-import { eq, sql } from 'drizzle-orm';
+import { inArray } from 'drizzle-orm';
 import type { ExpoSQLiteDatabase } from 'drizzle-orm/expo-sqlite';
 import * as schema from './schema';
 import { VIETNAMESE_FOODS_DATA } from './vietnameseFoods';
 import { DEFAULT_GOALS, GUEST_USER_ID } from '../../../../domain/constants/defaultGoals';
+
+const TFLITE_14_CLASS_IDS = new Set([
+  'pho-bo',
+  'pho-ga',
+  'bun-bo-hue',
+  'com-tam-suon-bi-cha',
+  'banh-mi-thit',
+  'banh-mi-op-la',
+  'bun-cha',
+  'goi-cuon',
+  'cha-gio',
+  'com-ga-xoi-mo',
+  'canh-chua-ca',
+  'thit-kho-tau',
+  'bo-kho',
+  'ca-phe-sua-da',
+]);
+const SEED_VERSION = 2;
 
 export function normalizeVietnameseText(text: string): string {
   return text
@@ -25,7 +43,7 @@ export function mapCategoryCode(category: string): string {
   if (cat.includes('vặt') || cat.includes('khai vị')) {
     return 'snack';
   }
-  if (cat.includes('rau')) {
+  if (cat.includes('rau') || cat.includes('salad') || cat.includes('chay')) {
     return 'vegetable';
   }
   if (cat.includes('tráng miệng') || cat.includes('chè')) {
@@ -42,14 +60,12 @@ export async function seedDatabase(
 ): Promise<void> {
   const nowMs = Date.now();
 
-  const existingSeeds = await db
-    .select({ count: sql<number>`count(*)` })
-    .from(schema.foods)
-    .where(eq(schema.foods.source, 'seed'));
+  const servingIds = VIETNAMESE_FOODS_DATA.flatMap(({ id }) => [`serving_${id}_default`, `serving_${id}_100g`]);
+  const existingServings = await db.select({ id: schema.foodServings.id }).from(schema.foodServings)
+    .where(inArray(schema.foodServings.id, servingIds));
 
-  const seedCount = existingSeeds[0]?.count ?? 0;
-
-  if (seedCount < VIETNAMESE_FOODS_DATA.length) {
+  // Chèn bổ sung an toàn bất kỳ món seed mới nào (Seed V1 -> V2: 14 -> 28 món)
+  if (existingServings.length < servingIds.length) {
     for (const food of VIETNAMESE_FOODS_DATA) {
       const foodId = food.id;
       const weight = food.servingWeightGrams || 100;
@@ -57,6 +73,7 @@ export async function seedDatabase(
       const protein100g = Math.round(((food.protein * 100) / weight) * 10) / 10;
       const carbs100g = Math.round(((food.carbs * 100) / weight) * 10) / 10;
       const fat100g = Math.round(((food.fat * 100) / weight) * 10) / 10;
+      const isOriginal14 = TFLITE_14_CLASS_IDS.has(foodId);
 
       await db
         .insert(schema.foods)
@@ -68,7 +85,7 @@ export async function seedDatabase(
           nameEn: food.nameEn ?? null,
           nameNormalized: normalizeVietnameseText(food.name),
           categoryCode: mapCategoryCode(food.category),
-          aiClassLabel: foodId,
+          aiClassLabel: isOriginal14 ? foodId : null,
           barcode: null,
           calories100g: cal100g,
           protein100g: protein100g,
@@ -77,7 +94,7 @@ export async function seedDatabase(
           fiber100g: 0,
           sugar100g: 0,
           sodiumMg100g: 0,
-          seedVersion: 1,
+          seedVersion: isOriginal14 ? 1 : SEED_VERSION,
           createdAt: nowMs,
           updatedAt: nowMs,
           deletedAt: null,

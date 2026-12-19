@@ -5,7 +5,7 @@ import { Failure } from '../../common/Failure';
 export class GetPendingSyncCountUseCase {
   constructor(private syncRepo: ISyncRepository) {}
 
-  async execute(): Promise<Result<number, Failure>> {
-    return this.syncRepo.getPendingCount();
+  async execute(userId?: string): Promise<Result<number, Failure>> {
+    return this.syncRepo.getPendingCount(userId);
   }
 }

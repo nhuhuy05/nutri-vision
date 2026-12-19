@@ -1,19 +1,19 @@
 import { create } from 'zustand';
-import { UserProfile } from '../../domain/entities/UserProfile';
+import type { BodyMetrics, UserProfile } from '../../domain/entities/UserProfile';
+import { GUEST_USER_ID } from '../../domain/constants/defaultGoals';
 import {
-  signUpUseCase,
-  signInUseCase,
-  signOutUseCase,
-  resetPasswordUseCase,
-  getCurrentSessionUseCase,
-  getProfileUseCase,
-  updateProfileUseCase,
-  migrateGuestDataUseCase,
+  signUpUseCase, signInUseCase, signOutUseCase, resetPasswordUseCase,
+  getCurrentSessionUseCase, getProfileUseCase, updateProfileUseCase, migrateGuestDataUseCase,
 } from '../../di/container';
 import { secureSessionStorage } from '../../data/infrastructure/SecureSessionStorage';
-import { useSyncStore } from './syncStore';
 import { queryClient } from '../query/queryClient';
 import { queryKeys } from '../query/queryKeys';
+import { useGoalStore } from './goalStore';
+import { useWaterStore } from './waterStore';
+import { getTodayLocalString } from './uiStore';
+import { requestAutoSync, requestSyncNow } from './syncTrigger';
+
+const DEFAULT_GUEST_PROFILE: UserProfile = { id: GUEST_USER_ID, email: 'khach@nutrivision.app', name: 'Khách (Offline)' };
 
 interface AuthState {
   user: UserProfile | null;
@@ -23,179 +23,141 @@ interface AuthState {
   savedEmail: string;
   loadSavedEmail: () => Promise<void>;
   checkSession: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
   login: (email: string, password: string, rememberMe?: boolean) => Promise<boolean>;
   resetPassword: (email: string) => Promise<boolean>;
   register: (email: string, password: string, name: string) => Promise<boolean>;
   updateUserProfile: (name: string) => Promise<boolean>;
+  saveBodyMetrics: (metrics: BodyMetrics) => Promise<boolean>;
   logout: () => Promise<void>;
 }
 
-export const useAuthStore = create<AuthState>((set, get) => ({
-  user: {
-    id: 'guest_user_id',
-    email: 'khach@nutrivision.app',
-    name: 'Khách (Offline)',
-  },
-  isAuthenticated: false,
-  isLoading: false,
-  error: null,
-  savedEmail: '',
+async function loadProfile(fallback: UserProfile) {
+  const result = await getProfileUseCase.execute(fallback.id);
+  if (!result.success || !result.data) return fallback;
+  return { ...result.data, email: result.data.email || fallback.email };
+}
 
-  loadSavedEmail: async () => {
-    try {
-      const saved = await secureSessionStorage.getItem('nutrivision_saved_email');
-      set({ savedEmail: saved || '' });
-    } catch {
-      set({ savedEmail: '' });
-    }
-  },
+async function loadLocalAccountData(userId: string) {
+  await Promise.all([
+    useGoalStore.getState().loadGoals(userId),
+    useWaterStore.getState().loadWater(userId, getTodayLocalString()),
+    queryClient.invalidateQueries({ queryKey: queryKeys.mealLogs.all }),
+    queryClient.invalidateQueries({ queryKey: ['summary'] }),
+    queryClient.invalidateQueries({ queryKey: ['report'] }),
+  ]);
+}
 
-  checkSession: async () => {
-    set({ isLoading: true, error: null });
-    const result = await getCurrentSessionUseCase.execute();
-    if (result.success && result.data) {
-      const sessionUser = result.data.user;
-      
-      // Try to fetch latest profile from Supabase profiles table
-      const profileResult = await getProfileUseCase.execute(sessionUser.id);
-      const userProfile: UserProfile = profileResult.success
-        ? profileResult.data
-        : sessionUser;
+// A failed cloud check leaves guest data intact and is retried by the synchronization store.
+let migrationRequiredFor: string | undefined;
 
-      set({
-        user: userProfile,
-        isAuthenticated: true,
-        isLoading: false,
-      });
-    } else {
-      set({
-        isAuthenticated: false,
-        isLoading: false,
-      });
-    }
-  },
+export async function migrateGuestDataIfNeeded(userId: string) {
+  if (migrationRequiredFor !== userId) return;
+  const result = await migrateGuestDataUseCase.execute(userId);
+  if (!result.success) throw new Error(result.error.message);
+  if (migrationRequiredFor === userId) migrationRequiredFor = undefined;
+}
 
-  login: async (email: string, password: string, rememberMe: boolean = true) => {
-    set({ isLoading: true, error: null });
-    const result = await signInUseCase.execute(email, password);
-    if (result.success) {
-      if (rememberMe) {
-        await secureSessionStorage.setItem('nutrivision_saved_email', email);
-      } else {
-        await secureSessionStorage.removeItem('nutrivision_saved_email');
-      }
+export const useAuthStore = create<AuthState>((set, get) => {
+  async function activateAccount(sessionUser: UserProfile) {
+    migrationRequiredFor = sessionUser.id;
+    set({ user: await loadProfile(sessionUser), isAuthenticated: true, isLoading: false });
+    await loadLocalAccountData(sessionUser.id);
+    requestSyncNow();
+  }
 
-      const sessionUser = result.data.user;
-      
-      // Get full profile
-      const profileResult = await getProfileUseCase.execute(sessionUser.id);
-      const userProfile: UserProfile = profileResult.success
-        ? profileResult.data
-        : sessionUser;
-
-      set({
-        user: userProfile,
-        isAuthenticated: true,
-        isLoading: false,
-        savedEmail: rememberMe ? email : '',
-      });
-
-      // Tự động chuyển toàn bộ dữ liệu Khách sang User mới & sync lên Cloud
-      try {
-        await migrateGuestDataUseCase.execute(sessionUser.id);
-        await queryClient.invalidateQueries({ queryKey: queryKeys.mealLogs.all });
-        await queryClient.invalidateQueries({ queryKey: ['summary'] });
-        void useSyncStore.getState().syncNow();
-      } catch (err) {
-        console.warn('Auto migration/sync on login failed:', err);
-      }
-
-      return true;
-    } else {
-      set({
-        isLoading: false,
-        error: result.error.message,
-      });
-      return false;
-    }
-  },
-
-  resetPassword: async (email: string) => {
-    set({ isLoading: true, error: null });
-    const result = await resetPasswordUseCase.execute(email);
-    set({ isLoading: false });
-    if (result.success) {
-      return true;
-    } else {
+  async function saveProfile(fields: BodyMetrics & { name?: string }) {
+    const current = get().user ?? DEFAULT_GUEST_PROFILE;
+    const result = await updateProfileUseCase.execute({ ...current, ...fields });
+    if (!result.success) {
       set({ error: result.error.message });
       return false;
     }
-  },
+    if (get().user?.id === current.id) await get().refreshProfile();
+    if (current.id !== GUEST_USER_ID) requestAutoSync();
+    return true;
+  }
 
-  register: async (email: string, password: string, name: string) => {
-    set({ isLoading: true, error: null });
-    const result = await signUpUseCase.execute(email, password, name);
-    if (result.success) {
-      const sessionUser = result.data.user;
-      set({
-        user: sessionUser,
-        isAuthenticated: true,
-        isLoading: false,
-      });
+  return {
+    user: DEFAULT_GUEST_PROFILE,
+    isAuthenticated: false,
+    isLoading: false,
+    error: null,
+    savedEmail: '',
 
-      // Tự động chuyển toàn bộ dữ liệu Khách sang User mới & sync lên Cloud
-      try {
-        await migrateGuestDataUseCase.execute(sessionUser.id);
-        await queryClient.invalidateQueries({ queryKey: queryKeys.mealLogs.all });
-        await queryClient.invalidateQueries({ queryKey: ['summary'] });
-        void useSyncStore.getState().syncNow();
-      } catch (err) {
-        console.warn('Auto migration/sync on register failed:', err);
+    loadSavedEmail: async () => {
+      const saved = await secureSessionStorage.getItem('nutrivision_saved_email').catch(() => null);
+      set({ savedEmail: saved ?? '' });
+    },
+
+    checkSession: async () => {
+      set({ isLoading: true, error: null });
+      const result = await getCurrentSessionUseCase.execute();
+      if (result.success && result.data) {
+        migrationRequiredFor = result.data.user.id;
+        set({ user: await loadProfile(result.data.user), isAuthenticated: true, isLoading: false });
+      } else {
+        set({ user: await loadProfile(DEFAULT_GUEST_PROFILE), isAuthenticated: false, isLoading: false });
       }
+    },
 
+    refreshProfile: async () => {
+      const current = get().user ?? DEFAULT_GUEST_PROFILE;
+      const profile = await loadProfile(current);
+      set((state) => state.user?.id === current.id ? { user: profile } : {});
+    },
+
+    login: async (email, password, rememberMe = true) => {
+      set({ isLoading: true, error: null });
+      const result = await signInUseCase.execute(email, password);
+      if (!result.success) {
+        set({ isLoading: false, error: result.error.message });
+        return false;
+      }
+      const saved = rememberMe ? secureSessionStorage.setItem('nutrivision_saved_email', email)
+        : secureSessionStorage.removeItem('nutrivision_saved_email');
+      await saved.catch(() => undefined);
+      set({ savedEmail: rememberMe ? email : '' });
+      await activateAccount(result.data.user);
       return true;
-    } else {
-      set({
-        isLoading: false,
-        error: result.error.message,
-      });
-      return false;
-    }
-  },
+    },
 
-  updateUserProfile: async (name: string) => {
-    const currentUser = get().user;
-    if (!currentUser) return false;
+    resetPassword: async (email) => {
+      set({ isLoading: true, error: null });
+      const result = await resetPasswordUseCase.execute(email);
+      set({ isLoading: false, error: result.success ? null : result.error.message });
+      return result.success;
+    },
 
-    set({ isLoading: true, error: null });
-    const updated: UserProfile = {
-      ...currentUser,
-      name,
-    };
-
-    const result = await updateProfileUseCase.execute(updated);
-    if (result.success) {
-      set({
-        user: updated,
-        isLoading: false,
-      });
+    register: async (email, password, name) => {
+      set({ isLoading: true, error: null });
+      const result = await signUpUseCase.execute(email, password, name);
+      if (!result.success) {
+        set({ isLoading: false, error: result.error.message });
+        return false;
+      }
+      if (result.data.accessToken === 'preview-token') {
+        set({ isLoading: false });
+        return true;
+      }
+      await activateAccount(result.data.user);
       return true;
-    } else {
-      set({
-        isLoading: false,
-        error: result.error.message,
-      });
-      return false;
-    }
-  },
+    },
 
-  logout: async () => {
-    set({ isLoading: true });
-    await signOutUseCase.execute();
-    set({
-      user: null,
-      isAuthenticated: false,
-      isLoading: false,
-    });
-  },
-}));
+    updateUserProfile: async (name) => saveProfile({ name }),
+    saveBodyMetrics: async (metrics) => saveProfile({ ...metrics, isOnboardingCompleted: metrics.isOnboardingCompleted ?? true }),
+
+    logout: async () => {
+      set({ isLoading: true, error: null });
+      const result = await signOutUseCase.execute();
+      if (!result.success) {
+        set({ isLoading: false, error: result.error.message });
+        return;
+      }
+      migrationRequiredFor = undefined;
+      set({ user: await loadProfile(DEFAULT_GUEST_PROFILE), isAuthenticated: false, isLoading: false });
+      await loadLocalAccountData(GUEST_USER_ID);
+      requestSyncNow();
+    },
+  };
+});

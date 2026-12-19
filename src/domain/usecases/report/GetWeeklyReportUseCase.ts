@@ -6,8 +6,8 @@ import { Failure } from '../../common/Failure';
 export class GetWeeklyReportUseCase {
   constructor(private mealLogRepo: IMealLogRepository) {}
 
-  async execute(referenceDate: string): Promise<Result<DayDistribution[], Failure>> {
-    const logsResult = await this.mealLogRepo.getAllMealLogs();
+  async execute(referenceDate: string, userId: string): Promise<Result<DayDistribution[], Failure>> {
+    const logsResult = await this.mealLogRepo.getAllMealLogs(userId);
     if (!logsResult.success) {
       return fail(logsResult.error);
     }

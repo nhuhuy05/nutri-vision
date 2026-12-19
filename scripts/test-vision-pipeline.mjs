@@ -1,37 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { compileTestSources } from './lib/compile-test-sources.mjs';
 
 const require = createRequire(import.meta.url);
-const projectRoot = process.cwd();
-const outDir = mkdtempSync(path.join(tmpdir(), 'nutrivision-vision-test-'));
-
-// Compile only the Vision LLM pipeline TypeScript files into a temp CJS folder
-execFileSync(
-  path.join(projectRoot, 'node_modules', '.bin', 'tsc'),
-  [
-    '--noCheck',
-    '--outDir',
-    outDir,
-    '--module',
-    'commonjs',
-    '--target',
-    'es2022',
-    '--esModuleInterop',
-    path.join(projectRoot, 'src/data/datasources/ai/GeminiVisionDataSource.ts'),
-    path.join(projectRoot, 'src/data/repositories/IngredientAnalysisRepositoryImpl.ts'),
-    path.join(projectRoot, 'src/domain/usecases/recognition/AnalyzeIngredientsUseCase.ts'),
-    path.join(
-      projectRoot,
-      'src/domain/usecases/recognition/SuggestRecipesFromIngredientsUseCase.ts'
-    ),
-  ],
-  { stdio: 'inherit' }
-);
+const { directory: outDir, dispose } = compileTestSources([
+  'data/datasources/ai/GeminiVisionDataSource.ts',
+  'data/repositories/IngredientAnalysisRepositoryImpl.ts',
+  'domain/usecases/recognition/AnalyzeIngredientsUseCase.ts',
+  'domain/usecases/recognition/SuggestRecipesFromIngredientsUseCase.ts',
+]);
 
 const {
   GeminiVisionDataSource,
@@ -55,9 +34,7 @@ const { SuggestRecipesFromIngredientsUseCase } = require(
   )
 );
 
-test.after(() => {
-  rmSync(outDir, { recursive: true, force: true });
-});
+test.after(dispose);
 
 test('parseIngredientAnalysisJson parses markdown-fenced JSON and recomputes totals', () => {
   const raw = `\`\`\`json
